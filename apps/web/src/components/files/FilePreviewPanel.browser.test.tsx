@@ -616,6 +616,13 @@ describe("go to definition", () => {
 
     await userEvent.click(token("foo", 1)!);
     await userEvent.keyboard(`{${mod}>}`);
+    await userEvent.hover(bar);
+    expect(getComputedStyle(bar).cursor).toBe("pointer");
+    await userEvent.keyboard(`{/${mod}}`);
+    expect(getComputedStyle(bar).textDecorationLine).not.toContain("underline");
+    await userEvent.keyboard(`{${mod}>}`);
+    expect(getComputedStyle(bar).textDecorationLine).toContain("underline");
+    expect(state.goToDefinition).not.toHaveBeenCalled();
     await userEvent.click(bar);
     await userEvent.keyboard(`{/${mod}}`);
 

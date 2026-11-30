@@ -979,6 +979,13 @@ interface FileSelectionOverride {
   range: SelectedLineRange | null;
 }
 
+function hasDefinitionModifier(event: MouseEvent | KeyboardEvent) {
+  const primary = isMacPlatform(navigator.platform)
+    ? event.metaKey && !event.ctrlKey
+    : event.ctrlKey && !event.metaKey;
+  return primary && !event.altKey && !event.shiftKey;
+}
+
 function EditableFileSurface({
   threadRef,
   environmentId,
@@ -1036,9 +1043,7 @@ function EditableFileSurface({
     token: { readonly lineNumber: number; readonly lineCharStart: number },
     event: MouseEvent,
   ) => {
-    const mac = isMacPlatform(navigator.platform);
-    const primary = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-    if (!primary || event.altKey || event.shiftKey) return;
+    if (!hasDefinitionModifier(event)) return;
     editorRef.current?.focus({
       preventScroll: true,
       lineNumber: token.lineNumber,
@@ -1046,6 +1051,31 @@ function EditableFileSurface({
     });
     goToDefinitionAt(token.lineNumber, token.lineCharStart);
   };
+  const hoveredIdentifier = useRef<HTMLElement | null>(null);
+  const clearDefinitionHover = useStableCallback(() => {
+    hoveredIdentifier.current?.removeAttribute("data-definition-hover");
+    hoveredIdentifier.current = null;
+  });
+  const updateDefinitionHover = useStableCallback((event: MouseEvent | KeyboardEvent) => {
+    hoveredIdentifier.current?.toggleAttribute(
+      "data-definition-hover",
+      hasDefinitionModifier(event),
+    );
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the pointer can stay over an unfocused editor while the modifier changes
+  useEffect(() => {
+    if (!definitions.enabled) return;
+    const onBlur = () => hoveredIdentifier.current?.removeAttribute("data-definition-hover");
+    window.addEventListener("keydown", updateDefinitionHover, true);
+    window.addEventListener("keyup", updateDefinitionHover, true);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", updateDefinitionHover, true);
+      window.removeEventListener("keyup", updateDefinitionHover, true);
+      window.removeEventListener("blur", onBlur);
+      clearDefinitionHover();
+    };
+  }, [clearDefinitionHover, definitions.enabled, updateDefinitionHover]);
   const handleDefinitionKeys = useStableCallback((event: KeyboardEvent) => {
     if (definitions.enabled && isGoToDefinitionKey(event)) {
       const caret = editorRef.current?.getViewState().selections?.at(-1)?.start;
@@ -1257,7 +1287,16 @@ function EditableFileSurface({
               themeType: resolvedTheme,
               unsafeCSS: FILE_LINK_REVEAL_UNSAFE_CSS,
               onPostRender: handlePostRender,
-              ...(definitions.enabled ? { onTokenClick: handleTokenClick } : {}),
+              ...(definitions.enabled && {
+                onTokenClick: handleTokenClick,
+                onTokenEnter: (token, event) => {
+                  if (!/^[$_\p{ID_Start}][$\u200c\u200d\p{ID_Continue}]*$/u.test(token.tokenText))
+                    return;
+                  hoveredIdentifier.current = token.tokenElement;
+                  updateDefinitionHover(event);
+                },
+                onTokenLeave: clearDefinitionHover,
+              }),
             }}
             selectedLines={selectedRange}
             lineAnnotations={lineAnnotations}
