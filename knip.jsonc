@@ -76,6 +76,9 @@
       "ignoreDependencies": [
         "@effect/platform-node-shared",
         "@t3tools/web",
+        // Go-to-definition runs its CLI by path.
+        "pyright",
+        "typescript-language-server",
         "ffi-rs",
         "transcribe-cpp",
       ],

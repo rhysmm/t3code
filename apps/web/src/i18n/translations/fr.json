@@ -13045,5 +13045,18 @@
   "53f3b830cd63ca60": "Annuler les modifications",
   "bb9faaf368769dc3": "Afficher le fichier",
   "31d5360388cb9a35": "Impossible de charger les équipes GitHub",
-  "963c1be30e80f725": "Première page"
+  "963c1be30e80f725": "Première page",
+  "be7e4450f922d687": "Sélectionner un interpréteur Python",
+  "dbdb56b451f40693": "T3 Code utilisera cet interpréteur pour trouver les définitions Python dans cet espace de travail.",
+  "b66705cc9784831b": "Chemin absolu de l’interpréteur sur l’hôte T3",
+  "3569b781977a1b74": "Saisissez le chemin absolu d’un interpréteur Python exécutable.",
+  "c62552ea0be44fd7": "Utiliser cet interpréteur",
+  "61d471b8114c6ca7": "Recherche de la définition…",
+  "8ec37feb0bb2b5dc": "Impossible d’atteindre la définition",
+  "f71b83bc9731cacd": "Aucune définition trouvée",
+  "228bfdab4f94b443": "La définition se trouve en dehors de ce projet",
+  "60cf2695d1d5225b": "Le serveur de langage Python est indisponible",
+  "7f75786819f19f32": "Si vous utilisez la CLI autonome de T3, installez Node.js sur la machine qui exécute T3 Code et vérifiez que node figure dans son PATH.",
+  "d7e8ead715a52732": "Aucun serveur de langage TypeScript trouvé",
+  "19f50f63c484963e": "Atteindre la définition nécessite TypeScript installé dans le node_modules du projet. Installez-le, puis rechargez T3 Code."
 }

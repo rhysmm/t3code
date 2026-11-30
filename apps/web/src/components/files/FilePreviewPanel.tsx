@@ -11,11 +11,22 @@ import {
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
-import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
+import { Button } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
+import {
+  Dialog,
+  DialogAction,
+  DialogDescription,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "~/components/ui/dialog";
 import {
   type AssetResource,
   AuthPreviewOperateScope,
+  goToDefinitionLanguageId,
   type EditorId,
   type EnvironmentId,
   type ProjectId,
@@ -92,6 +103,7 @@ import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { buildFileReviewComment, type ReviewCommentContext } from "~/reviewCommentContext";
 import { assetEnvironment } from "~/state/assets";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
@@ -149,6 +161,11 @@ import {
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { changeFileSaveSession, useFileSaveSession } from "./fileSaveSessions";
 import { getLocalTextFileBridge, useLocalTextFile } from "./useLocalTextFile";
+import {
+  isGoBackKey,
+  isGoToDefinitionKey,
+  useFileDefinitionNavigation,
+} from "./useFileDefinitionNavigation";
 import { revisionedQuery } from "~/state/revisionedQuery";
 import {
   getOptimisticProjectFileQueryData,
@@ -172,6 +189,9 @@ interface FilePreviewPanelProps {
   availableEditors: ReadonlyArray<EditorId>;
   openInShortcutEnabled: boolean;
   revealLine: number | null;
+  /** Zero-based caret offset within revealLine, set by go-to-definition. */
+  revealCharacter: number | null;
+  readOnlyDefinition?: boolean;
   revealRequestId: number;
   onOpenFile: (relativePath: string) => void;
   onNavigateFolder: (relativePath: string, folderTrail: string, keepSource: boolean) => void;
@@ -633,20 +653,25 @@ interface FileRevealState {
   restoreFrameId: number | null;
   /** Where CodeView settled on the revealed line, while the view is still there. */
   revealedScrollTop: number | null;
+  /** The reveal whose caret was placed; the panel outlives its file tabs, so it is kept per path. */
+  caretRequestId: number | null;
 }
 
 function useFileLineReveal(
   relativePath: string | null,
   revealLine: number | null,
+  revealCharacter: number | null,
   revealRequestId: number,
-): (scroller: "virtualizer" | "codeView") => FilePostRender {
+): {
+  readonly onPostRender: (scroller: "virtualizer" | "codeView") => FilePostRender;
+  /** Places a go-to-definition caret once per reveal; `place` says whether it could. */
+  readonly revealCaret: (place: (line: number, character: number) => boolean) => void;
+} {
   const [revealStatesByPath] = useState(() => new Map<string, FileRevealState>());
-
-  return (scroller) => (fileContainer, instance, phase) => {
-    if (relativePath === null) return;
-
-    const existingState = revealStatesByPath.get(relativePath);
-    const state: FileRevealState = existingState ?? {
+  const stateFor = (path: string): FileRevealState => {
+    const existingState = revealStatesByPath.get(path);
+    if (existingState) return existingState;
+    const state: FileRevealState = {
       frameId: null,
       cancelGuard: null,
       handledRequestId: null,
@@ -656,220 +681,239 @@ function useFileLineReveal(
       scrollContainer: null,
       restoreFrameId: null,
       revealedScrollTop: null,
+      caretRequestId: null,
     };
-    if (!existingState) revealStatesByPath.set(relativePath, state);
+    revealStatesByPath.set(path, state);
+    return state;
+  };
 
-    const cancelPendingReveal = () => {
-      state.pendingCodeViewReveal = null;
-      if (state.frameId !== null) {
-        cancelAnimationFrame(state.frameId);
-        state.frameId = null;
+  const revealCaret = (place: (line: number, character: number) => boolean) => {
+    if (relativePath === null || revealLine === null || revealCharacter === null) return;
+    const state = stateFor(relativePath);
+    if (state.caretRequestId === revealRequestId) return;
+    if (place(revealLine, revealCharacter)) state.caretRequestId = revealRequestId;
+  };
+
+  const onPostRender =
+    (scroller: "virtualizer" | "codeView"): FilePostRender =>
+    (fileContainer, instance, phase) => {
+      if (relativePath === null) return;
+
+      const state = stateFor(relativePath);
+
+      const cancelPendingReveal = () => {
+        state.pendingCodeViewReveal = null;
+        if (state.frameId !== null) {
+          cancelAnimationFrame(state.frameId);
+          state.frameId = null;
+        }
+        state.cancelGuard?.();
+        if (state.restoreFrameId !== null) {
+          cancelAnimationFrame(state.restoreFrameId);
+          state.restoreFrameId = null;
+        }
+      };
+
+      const scrollContainer = fileContainer.closest<HTMLElement>(".file-preview-virtualizer");
+
+      if (phase === "unmount") {
+        // A view torn down before its restore ran never showed the saved offset, so keep it.
+        const restorePending = state.restoreFrameId !== null;
+        const revealPending = state.pendingCodeViewReveal !== null;
+        cancelPendingReveal();
+        if (scrollContainer && !restorePending) state.scrollTop = scrollContainer.scrollTop;
+        // A rebuilt CodeView estimates its line heights again, so a saved offset no longer points at
+        // the line. Starting the worker pool rebuilds the viewer right after its first render.
+        if (
+          revealPending ||
+          (state.revealedScrollTop !== null && state.revealedScrollTop === state.scrollTop)
+        ) {
+          state.handledRequestId = null;
+        }
+        state.revealedScrollTop = null;
+        state.scrollContainer = null;
+        return;
       }
-      state.cancelGuard?.();
-      if (state.restoreFrameId !== null) {
-        cancelAnimationFrame(state.restoreFrameId);
-        state.restoreFrameId = null;
-      }
-    };
 
-    const scrollContainer = fileContainer.closest<HTMLElement>(".file-preview-virtualizer");
+      const contents = instance.file?.contents;
+      const targetLine =
+        revealLine === null || contents === undefined ? null : clampFileLine(contents, revealLine);
+      updateFileLinkReveal(fileContainer, targetLine);
 
-    if (phase === "unmount") {
-      // A view torn down before its restore ran never showed the saved offset, so keep it.
-      const restorePending = state.restoreFrameId !== null;
-      const revealPending = state.pendingCodeViewReveal !== null;
-      cancelPendingReveal();
-      if (scrollContainer && !restorePending) state.scrollTop = scrollContainer.scrollTop;
-      // A rebuilt CodeView estimates its line heights again, so a saved offset no longer points at
-      // the line. Starting the worker pool rebuilds the viewer right after its first render.
-      if (
-        revealPending ||
-        (state.revealedScrollTop !== null && state.revealedScrollTop === state.scrollTop)
-      ) {
+      if (!(instance instanceof VirtualizedFile)) return;
+
+      if (state.latestRequestId !== revealRequestId) {
+        cancelPendingReveal();
+        state.latestRequestId = revealRequestId;
         state.handledRequestId = null;
       }
-      state.revealedScrollTop = null;
-      state.scrollContainer = null;
-      return;
-    }
 
-    const contents = instance.file?.contents;
-    const targetLine =
-      revealLine === null || contents === undefined ? null : clampFileLine(contents, revealLine);
-    updateFileLinkReveal(fileContainer, targetLine);
-
-    if (!(instance instanceof VirtualizedFile)) return;
-
-    if (state.latestRequestId !== revealRequestId) {
-      cancelPendingReveal();
-      state.latestRequestId = revealRequestId;
-      state.handledRequestId = null;
-    }
-
-    if (scrollContainer && state.scrollContainer !== scrollContainer) {
-      state.scrollContainer = scrollContainer;
-      const savedScrollTop = state.scrollTop;
-      // A pending line reveal owns the scroll position.
-      if (
-        savedScrollTop > 0 &&
-        (revealLine === null || state.handledRequestId === revealRequestId)
-      ) {
-        const restoreScroll = (attempt: number) => {
-          state.restoreFrameId = requestAnimationFrame(() => {
-            state.restoreFrameId = null;
-            if (!scrollContainer.isConnected || scrollContainer.scrollTop !== 0) return;
-            // Wait for the virtualizer to size the file so the offset is not clamped.
-            const fits =
-              scrollContainer.scrollHeight - scrollContainer.clientHeight >= savedScrollTop;
-            if (fits || attempt >= REVEAL_MAX_ATTEMPTS) {
-              scrollContainer.scrollTop = savedScrollTop;
-              return;
-            }
-            restoreScroll(attempt + 1);
-          });
-        };
-        restoreScroll(0);
-      }
-    }
-
-    if (revealLine === null) {
-      fileContainer.style.minHeight = "";
-      return;
-    }
-
-    if (!scrollContainer) return;
-    // CodeView's file element is the mounted window of rows, which the viewer sizes and places.
-    if (scroller === "virtualizer") {
-      fileContainer.style.minHeight = `${Math.ceil(
-        Math.max(instance.height, scrollContainer.clientHeight),
-      )}px`;
-    }
-
-    if (state.handledRequestId === revealRequestId || state.frameId !== null) {
-      return;
-    }
-
-    const resolveScrollTarget = (line: number): number | null => {
-      const linePosition = instance.getLinePosition(line);
-      if (!linePosition) return null;
-
-      const scrollContainerRect = scrollContainer.getBoundingClientRect();
-      const fileTop =
-        scrollContainer.scrollTop +
-        fileContainer.getBoundingClientRect().top -
-        scrollContainerRect.top;
-      const root = fileContainer.shadowRoot ?? fileContainer;
-      const renderedLineElement = root.querySelector<HTMLElement>(`[data-line="${line}"]`);
-      const renderedLineRect = renderedLineElement?.getBoundingClientRect();
-
-      return resolveCenteredFileLineScrollTop({
-        scrollTop: scrollContainer.scrollTop,
-        scrollHeight: scrollContainer.scrollHeight,
-        viewportTop: scrollContainerRect.top,
-        viewportHeight: scrollContainer.clientHeight,
-        fileTop,
-        estimatedLine: linePosition,
-        ...(renderedLineRect && renderedLineRect.height > 0
-          ? {
-              renderedLine: {
-                top: renderedLineRect.top,
-                height: renderedLineRect.height,
-              },
-            }
-          : {}),
-      });
-    };
-
-    const guardScrollTarget = (line: number) => {
-      let framesLeft = REVEAL_GUARD_FRAMES;
-      let guardFrameId: number | null = null;
-      const cancelGuard = () => {
-        if (guardFrameId !== null) {
-          cancelAnimationFrame(guardFrameId);
-          guardFrameId = null;
-        }
-        scrollContainer.removeEventListener("wheel", cancelGuard);
-        scrollContainer.removeEventListener("touchstart", cancelGuard);
-        scrollContainer.removeEventListener("pointerdown", cancelGuard, true);
-        window.removeEventListener("keydown", cancelGuard, true);
-        if (state.cancelGuard === cancelGuard) state.cancelGuard = null;
-      };
-      scrollContainer.addEventListener("wheel", cancelGuard, { passive: true });
-      scrollContainer.addEventListener("touchstart", cancelGuard, { passive: true });
-      // Capture gutter pointer events before Pierre stops propagation so comments can cancel the reveal
-      // guard.
-      scrollContainer.addEventListener("pointerdown", cancelGuard, {
-        passive: true,
-        capture: true,
-      });
-      window.addEventListener("keydown", cancelGuard, true);
-      const holdTarget = () => {
-        guardFrameId = null;
-        framesLeft -= 1;
-        if (framesLeft <= 0 || !scrollContainer.isConnected) {
-          cancelGuard();
-          return;
-        }
-        // CodeView's file element holds only its mounted rows, so only a mounted row places the line.
-        const targetTop =
-          scroller === "codeView" &&
-          !(fileContainer.shadowRoot ?? fileContainer).querySelector(`[data-line="${line}"]`)
-            ? null
-            : resolveScrollTarget(line);
+      if (scrollContainer && state.scrollContainer !== scrollContainer) {
+        state.scrollContainer = scrollContainer;
+        const savedScrollTop = state.scrollTop;
+        // A pending line reveal owns the scroll position.
         if (
-          targetTop !== null &&
-          Math.abs(scrollContainer.scrollTop - targetTop) > REVEAL_GUARD_TOLERANCE_PX
+          savedScrollTop > 0 &&
+          (revealLine === null || state.handledRequestId === revealRequestId)
         ) {
-          scrollContainer.scrollTop = targetTop;
+          const restoreScroll = (attempt: number) => {
+            state.restoreFrameId = requestAnimationFrame(() => {
+              state.restoreFrameId = null;
+              if (!scrollContainer.isConnected || scrollContainer.scrollTop !== 0) return;
+              // Wait for the virtualizer to size the file so the offset is not clamped.
+              const fits =
+                scrollContainer.scrollHeight - scrollContainer.clientHeight >= savedScrollTop;
+              if (fits || attempt >= REVEAL_MAX_ATTEMPTS) {
+                scrollContainer.scrollTop = savedScrollTop;
+                return;
+              }
+              restoreScroll(attempt + 1);
+            });
+          };
+          restoreScroll(0);
         }
-        if (scroller === "codeView") state.revealedScrollTop = scrollContainer.scrollTop;
-        guardFrameId = requestAnimationFrame(holdTarget);
+      }
+
+      if (revealLine === null) {
+        fileContainer.style.minHeight = "";
+        return;
+      }
+
+      if (!scrollContainer) return;
+      // CodeView's file element is the mounted window of rows, which the viewer sizes and places.
+      if (scroller === "virtualizer") {
+        fileContainer.style.minHeight = `${Math.ceil(
+          Math.max(instance.height, scrollContainer.clientHeight),
+        )}px`;
+      }
+
+      if (state.handledRequestId === revealRequestId || state.frameId !== null) {
+        return;
+      }
+
+      const resolveScrollTarget = (line: number): number | null => {
+        const linePosition = instance.getLinePosition(line);
+        if (!linePosition) return null;
+
+        const scrollContainerRect = scrollContainer.getBoundingClientRect();
+        const fileTop =
+          scrollContainer.scrollTop +
+          fileContainer.getBoundingClientRect().top -
+          scrollContainerRect.top;
+        const root = fileContainer.shadowRoot ?? fileContainer;
+        const renderedLineElement = root.querySelector<HTMLElement>(`[data-line="${line}"]`);
+        const renderedLineRect = renderedLineElement?.getBoundingClientRect();
+
+        return resolveCenteredFileLineScrollTop({
+          scrollTop: scrollContainer.scrollTop,
+          scrollHeight: scrollContainer.scrollHeight,
+          viewportTop: scrollContainerRect.top,
+          viewportHeight: scrollContainer.clientHeight,
+          fileTop,
+          estimatedLine: linePosition,
+          ...(renderedLineRect && renderedLineRect.height > 0
+            ? {
+                renderedLine: {
+                  top: renderedLineRect.top,
+                  height: renderedLineRect.height,
+                },
+              }
+            : {}),
+        });
       };
-      guardFrameId = requestAnimationFrame(holdTarget);
-      state.cancelGuard = cancelGuard;
+
+      const guardScrollTarget = (line: number) => {
+        let framesLeft = REVEAL_GUARD_FRAMES;
+        let guardFrameId: number | null = null;
+        const cancelGuard = () => {
+          if (guardFrameId !== null) {
+            cancelAnimationFrame(guardFrameId);
+            guardFrameId = null;
+          }
+          scrollContainer.removeEventListener("wheel", cancelGuard);
+          scrollContainer.removeEventListener("touchstart", cancelGuard);
+          scrollContainer.removeEventListener("pointerdown", cancelGuard, true);
+          window.removeEventListener("keydown", cancelGuard, true);
+          if (state.cancelGuard === cancelGuard) state.cancelGuard = null;
+        };
+        scrollContainer.addEventListener("wheel", cancelGuard, { passive: true });
+        scrollContainer.addEventListener("touchstart", cancelGuard, { passive: true });
+        // Capture gutter pointer events before Pierre stops propagation so comments can cancel the reveal
+        // guard.
+        scrollContainer.addEventListener("pointerdown", cancelGuard, {
+          passive: true,
+          capture: true,
+        });
+        window.addEventListener("keydown", cancelGuard, true);
+        const holdTarget = () => {
+          guardFrameId = null;
+          framesLeft -= 1;
+          if (framesLeft <= 0 || !scrollContainer.isConnected) {
+            cancelGuard();
+            return;
+          }
+          // CodeView's file element holds only its mounted rows, so only a mounted row places the line.
+          const targetTop =
+            scroller === "codeView" &&
+            !(fileContainer.shadowRoot ?? fileContainer).querySelector(`[data-line="${line}"]`)
+              ? null
+              : resolveScrollTarget(line);
+          if (
+            targetTop !== null &&
+            Math.abs(scrollContainer.scrollTop - targetTop) > REVEAL_GUARD_TOLERANCE_PX
+          ) {
+            scrollContainer.scrollTop = targetTop;
+          }
+          if (scroller === "codeView") state.revealedScrollTop = scrollContainer.scrollTop;
+          guardFrameId = requestAnimationFrame(holdTarget);
+        };
+        guardFrameId = requestAnimationFrame(holdTarget);
+        state.cancelGuard = cancelGuard;
+      };
+
+      const scheduleReveal = (attempt: number) => {
+        state.frameId = requestAnimationFrame(() => {
+          state.frameId = null;
+          if (state.latestRequestId !== revealRequestId || !fileContainer.isConnected) {
+            return;
+          }
+
+          // Wait for contents and metrics; missing data would clamp fresh-mount reveals to line 1 and mark them
+          // handled.
+          const currentContents = instance.file?.contents;
+          const line =
+            currentContents === undefined ? null : clampFileLine(currentContents, revealLine);
+          const targetTop = line === null ? null : resolveScrollTarget(line);
+          if (line === null || targetTop === null) {
+            if (attempt < REVEAL_MAX_ATTEMPTS) scheduleReveal(attempt + 1);
+            return;
+          }
+          updateFileLinkReveal(fileContainer, line);
+
+          state.handledRequestId = revealRequestId;
+          if (scroller === "codeView") {
+            // That window's geometry cannot place the line, so the viewer scrolls to it.
+            // It centers its estimate of the line, and rows it mounts on arrival can still move it.
+            const pendingReveal = Symbol();
+            state.pendingCodeViewReveal = pendingReveal;
+            instance.scrollToLine(line, "center", (result) => {
+              if (state.pendingCodeViewReveal !== pendingReveal) return;
+              state.pendingCodeViewReveal = null;
+              if (result !== "settled") return;
+              state.revealedScrollTop = scrollContainer.scrollTop;
+              guardScrollTarget(line);
+            });
+            return;
+          }
+          scrollContainer.scrollTop = targetTop;
+          guardScrollTarget(line);
+        });
+      };
+
+      scheduleReveal(0);
     };
 
-    const scheduleReveal = (attempt: number) => {
-      state.frameId = requestAnimationFrame(() => {
-        state.frameId = null;
-        if (state.latestRequestId !== revealRequestId || !fileContainer.isConnected) {
-          return;
-        }
-
-        // Wait for contents and metrics; missing data would clamp fresh-mount reveals to line 1 and mark them
-        // handled.
-        const currentContents = instance.file?.contents;
-        const line =
-          currentContents === undefined ? null : clampFileLine(currentContents, revealLine);
-        const targetTop = line === null ? null : resolveScrollTarget(line);
-        if (line === null || targetTop === null) {
-          if (attempt < REVEAL_MAX_ATTEMPTS) scheduleReveal(attempt + 1);
-          return;
-        }
-        updateFileLinkReveal(fileContainer, line);
-
-        state.handledRequestId = revealRequestId;
-        if (scroller === "codeView") {
-          // That window's geometry cannot place the line, so the viewer scrolls to it.
-          // It centers its estimate of the line, and rows it mounts on arrival can still move it.
-          const pendingReveal = Symbol();
-          state.pendingCodeViewReveal = pendingReveal;
-          instance.scrollToLine(line, "center", (result) => {
-            if (state.pendingCodeViewReveal !== pendingReveal) return;
-            state.pendingCodeViewReveal = null;
-            if (result !== "settled") return;
-            state.revealedScrollTop = scrollContainer.scrollTop;
-            guardScrollTarget(line);
-          });
-          return;
-        }
-        scrollContainer.scrollTop = targetTop;
-        guardScrollTarget(line);
-      });
-    };
-
-    scheduleReveal(0);
-  };
+  return { onPostRender, revealCaret };
 }
 
 const EMPTY_REVIEW_COMMENTS: ReadonlyArray<ReviewCommentContext> = [];
@@ -895,6 +939,7 @@ function editableFileContents(
 }
 
 interface EditableFileSurfaceProps {
+  threadRef: ScopedThreadRef;
   environmentId: EnvironmentId;
   projectId?: ProjectId | undefined;
   cwd: string;
@@ -935,6 +980,7 @@ interface FileSelectionOverride {
 }
 
 function EditableFileSurface({
+  threadRef,
   environmentId,
   projectId,
   cwd,
@@ -978,6 +1024,52 @@ function EditableFileSurface({
   const { ready: editable, onPostRender: onEditablePostRender } =
     useEditableAfterHighlight(externalFile);
   const editorRef = useRef<FileEditor | null>(null);
+  const definitions = useFileDefinitionNavigation({ environmentId, cwd, relativePath, threadRef });
+  const goToDefinitionAt = (line: number, character: number) => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    void definitions.goToDefinition({ relativePath, line, character }, editor.getText());
+  };
+  // Mod-click also adds a caret in Pierre, appended after the existing ones, so the token, not the
+  // selection, says what was clicked. The focus collapses the carets back to that one place.
+  const handleTokenClick = (
+    token: { readonly lineNumber: number; readonly lineCharStart: number },
+    event: MouseEvent,
+  ) => {
+    const mac = isMacPlatform(navigator.platform);
+    const primary = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+    if (!primary || event.altKey || event.shiftKey) return;
+    editorRef.current?.focus({
+      preventScroll: true,
+      lineNumber: token.lineNumber,
+      character: token.lineCharStart,
+    });
+    goToDefinitionAt(token.lineNumber, token.lineCharStart);
+  };
+  const handleDefinitionKeys = useStableCallback((event: KeyboardEvent) => {
+    if (definitions.enabled && isGoToDefinitionKey(event)) {
+      const caret = editorRef.current?.getViewState().selections?.at(-1)?.start;
+      if (!caret) return;
+      goToDefinitionAt(caret.line + 1, caret.character);
+    } else {
+      if (!["Alt", "Control", "Meta", "Shift"].includes(event.key)) definitions.cancel();
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+  });
+  const cancelDefinitionLookup = useStableCallback(definitions.cancel);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens on the editor's DOM in capture so its own key and pointer handlers cannot claim these first
+  useEffect(() => {
+    const root = surfaceRef.current;
+    if (!root) return;
+    root.addEventListener("keydown", handleDefinitionKeys, true);
+    root.addEventListener("pointerdown", cancelDefinitionLookup, true);
+    return () => {
+      root.removeEventListener("keydown", handleDefinitionKeys, true);
+      root.removeEventListener("pointerdown", cancelDefinitionLookup, true);
+    };
+  }, [cancelDefinitionLookup, handleDefinitionKeys]);
   const editorOptions: EditorOptions<"file", FileCommentAnnotationGroup, undefined> = {
     onAttach: (editor) => {
       editorRef.current = editor;
@@ -1165,6 +1257,7 @@ function EditableFileSurface({
               themeType: resolvedTheme,
               unsafeCSS: FILE_LINK_REVEAL_UNSAFE_CSS,
               onPostRender: handlePostRender,
+              ...(definitions.enabled ? { onTokenClick: handleTokenClick } : {}),
             }}
             selectedLines={selectedRange}
             lineAnnotations={lineAnnotations}
@@ -1203,6 +1296,89 @@ function EditableFileSurface({
           />
         </Virtualizer>
       </div>
+      {definitions.enabled && goToDefinitionLanguageId(relativePath) === "python" ? (
+        <div className="flex shrink-0 justify-end border-t px-2">
+          <Button
+            variant="ghost"
+            size="xs"
+            onClick={() => {
+              void definitions.choosePythonInterpreter();
+            }}
+          >
+            <T>Select Python interpreter</T>
+          </Button>
+        </div>
+      ) : null}
+      {definitions.interpreterPicker && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) definitions.interpreterPicker?.cancel();
+          }}
+        >
+          <DialogPopup>
+            <DialogHeader>
+              <DialogTitle>
+                <T>Select Python interpreter</T>
+              </DialogTitle>
+              <DialogDescription>
+                <T>
+                  T3 Code will use this interpreter to find Python definitions in this workspace.
+                </T>
+              </DialogDescription>
+            </DialogHeader>
+            <DialogPanel>
+              <div className="flex flex-col items-start gap-1">
+                {definitions.interpreterPicker.interpreters.map((path) => (
+                  <DialogAction
+                    key={path}
+                    variant="ghost"
+                    size="sm-multiline"
+                    className="max-w-full"
+                    onClick={() => definitions.interpreterPicker?.select(path)}
+                  >
+                    <span dir="ltr" className="text-start break-all">
+                      {path}
+                    </span>
+                  </DialogAction>
+                ))}
+              </div>
+              <form
+                className="flex flex-col gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const path = new FormData(event.currentTarget).get("interpreter");
+                  if (typeof path === "string" && path.trim()) {
+                    definitions.interpreterPicker?.select(path.trim());
+                  }
+                }}
+              >
+                <label className="flex flex-col gap-1 text-sm">
+                  <T>Absolute interpreter path on the T3 host</T>
+                  <Input
+                    name="interpreter"
+                    dir="ltr"
+                    font="mono"
+                    required
+                    defaultValue={definitions.interpreterPicker.rejectedPath ?? ""}
+                    aria-invalid={definitions.interpreterPicker.rejectedPath !== null}
+                  />
+                </label>
+                {definitions.interpreterPicker.rejectedPath !== null && (
+                  <p role="alert" className="text-sm text-destructive">
+                    <T>Enter the absolute path to an executable Python interpreter.</T>
+                  </p>
+                )}
+                <div>
+                  <Button type="submit" size="sm">
+                    <T>Use interpreter</T>
+                  </Button>
+                </div>
+              </form>
+            </DialogPanel>
+          </DialogPopup>
+        </Dialog>
+      )}
     </EditProvider>
   );
 }
@@ -1312,6 +1488,8 @@ export default function FilePreviewPanel({
   availableEditors,
   openInShortcutEnabled,
   revealLine,
+  revealCharacter,
+  readOnlyDefinition,
   revealRequestId,
   onOpenFile,
   onNavigateFolder,
@@ -1373,6 +1551,7 @@ export default function FilePreviewPanel({
   const desktopPlatform = desktopBridge?.getClientPlatform?.();
   const serverPlatform = serverConfig?.environment.platform.os;
   const localTextPath =
+    !readOnlyDefinition &&
     isHostFile &&
     attachment === undefined &&
     canWriteFiles &&
@@ -1547,8 +1726,40 @@ export default function FilePreviewPanel({
         : { preventScroll: true, lineNumber: revealLine ?? "first-visible" },
     );
   };
+  const { onPostRender: fileLineReveal, revealCaret } = useFileLineReveal(
+    relativePath,
+    revealLine,
+    revealCharacter,
+    revealRequestId,
+  );
+  const contentRef = useRef<HTMLDivElement>(null);
+  const placeRevealCaret = () =>
+    revealCaret((line, character) => {
+      const editor = fileEditorRef.current;
+      // The previous file's editor can still be attached while the next file mounts.
+      if (editor && editor.getFile()?.name === relativePath) {
+        editor.focus({ lineNumber: line, character });
+        return true;
+      }
+      if (mayOpenEditor) return false;
+      // A read-only view has no caret; holding focus here keeps Go Back within reach.
+      contentRef.current?.focus({ preventScroll: true });
+      return true;
+    });
+  // Here rather than in the editor, so a jump into a read-only view is not a one-way door.
+  const goBackOnKey = (event: ReactKeyboardEvent<HTMLElement>) => {
+    if (!isGoBackKey(event.nativeEvent, isMacPlatform(navigator.platform))) return;
+    if (useRightPanelStore.getState().returnToDefinitionOrigin(threadRef)) event.preventDefault();
+  };
+  const placeRevealCaretStable = useStableCallback(placeRevealCaret);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves the mounted editor's caret when a jump lands in the file already open
+  useEffect(() => {
+    placeRevealCaretStable();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a new reveal, or the view settling as read-only, is what moves the caret.
+  }, [placeRevealCaretStable, relativePath, revealRequestId, mayOpenEditor]);
   const handleEditorChange = (editor: FileEditor | null) => {
     fileEditorRef.current = editor;
+    placeRevealCaret();
     focusEditorFromContent();
   };
   const handleEditorChangeStable = useStableCallback(handleEditorChange);
@@ -1605,11 +1816,11 @@ export default function FilePreviewPanel({
       : relativePath && attachment === undefined
         ? resolvePathLinkTarget(relativePath, cwd)
         : null;
-  const fileLineReveal = useFileLineReveal(relativePath, revealLine, revealRequestId);
   const editorProps =
     relativePath && fileData
       ? {
           environmentId,
+          threadRef,
           projectId,
           cwd,
           relativePath,
@@ -1858,11 +2069,18 @@ export default function FilePreviewPanel({
       ) : null}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div
-          className={cn("min-w-0 flex-1 flex-col overflow-hidden", previewPath ? "flex" : "hidden")}
+          ref={contentRef}
+          tabIndex={-1}
+          className={cn(
+            "min-w-0 flex-1 flex-col overflow-hidden outline-none",
+            previewPath ? "flex" : "hidden",
+          )}
           data-desktop-file-editor={
             localFile.contents !== undefined && mayOpenEditor ? true : undefined
           }
           onKeyDownCapture={(event) => {
+            goBackOnKey(event);
+            if (event.defaultPrevented) return;
             if (localFile.contents === undefined || !mayOpenEditor) return;
             const mod = isMacPlatform(navigator.platform)
               ? event.metaKey && !event.ctrlKey

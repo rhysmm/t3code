@@ -27,6 +27,7 @@ beforeEach(() => {
     threadPanelVisibilityByThreadKey: {},
     userActionRevisionByThreadKey: {},
     closeRevisionByThreadKey: {},
+    revealRequestIdByPath: {},
   });
 });
 
@@ -1053,6 +1054,24 @@ describe("rightPanelStore", () => {
         },
       ],
     });
+  });
+
+  // The file panel outlives its tabs and remembers which reveal it handled per path.
+  it("gives a reopened file tab a reveal id the closed tab never had", () => {
+    const store = useRightPanelStore.getState();
+    const revealId = () => {
+      const surface = selectThreadRightPanelState(
+        useRightPanelStore.getState().byThreadKey,
+        refA,
+      ).surfaces.find((entry) => entry.id === "file:src/b.ts");
+      return surface?.kind === "file" ? surface.revealRequestId : undefined;
+    };
+    store.openFile(refA, "src/b.ts", 3, 4);
+    const first = revealId();
+    store.closeSurface(refA, "file:src/b.ts");
+    store.openFile(refA, "src/b.ts", 3, 4);
+
+    expect(revealId()).not.toBe(first);
   });
 
   it("removes persisted file surfaces when their workspace no longer exists", () => {

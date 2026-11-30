@@ -1032,7 +1032,10 @@ export const WINDOWS_SERVER_ASAR_RESOURCE = "server.asar";
 // Native modules and executables need real paths, so place them in ASAR's .unpacked sibling.
 export const WINDOWS_NATIVE_ASAR_UNPACK_GLOB =
   "{**/*.node,**/*.dll,**/*.exe,**/*.so,**/*.so.*,**/*.dylib}";
+// Pyright changes its working directory to its install location during LSP initialization.
+const PYRIGHT_UNPACK_GLOB = "**/node_modules/pyright/**/*";
 export const WINDOWS_SERVER_ASAR_UNPACK_GLOBS = [
+  PYRIGHT_UNPACK_GLOB,
   "**/*.dll",
   "**/*.exe",
   "**/*.so",
@@ -2846,7 +2849,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     // Disable smart unpack so native packages' JS/metadata stay archived and avoid slowing NSIS with loose files.
     ...(platform === "win"
       ? { asar: { smartUnpack: false }, asarUnpack: [WINDOWS_NATIVE_ASAR_UNPACK_GLOB] }
-      : { asarUnpack: ["**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}"] }),
+      : {
+          asarUnpack: [PYRIGHT_UNPACK_GLOB, "**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}"],
+        }),
     extraResources: [
       ...DESKTOP_EXTRA_RESOURCES,
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),

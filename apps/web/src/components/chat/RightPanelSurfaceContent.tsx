@@ -291,6 +291,8 @@ export function RightPanelSurfaceContent(props: {
             relativePath={surface.kind === "file" ? surface.relativePath : null}
             {...(attachment ? { attachment } : {})}
             revealLine={surface.kind === "file" ? (surface.revealLine ?? null) : null}
+            readOnlyDefinition={surface.kind === "file" && surface.readOnlyDefinition === true}
+            revealCharacter={surface.kind === "file" ? (surface.revealCharacter ?? null) : null}
             revealRequestId={surface.kind === "file" ? surface.revealRequestId : 0}
             onOpenFile={files.onOpenFile}
             onNavigateFolder={(relativePath, folderTrail, keepSource) =>

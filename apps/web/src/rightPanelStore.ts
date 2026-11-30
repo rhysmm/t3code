@@ -68,6 +68,9 @@ export type RightPanelSurface =
       kind: "file";
       relativePath: string;
       revealLine: number | null;
+      /** Zero-based caret offset within revealLine. */
+      revealCharacter?: number;
+      readOnlyDefinition?: true;
       revealRequestId: number;
       attachment?: ChatFileAttachment;
       /** Deepest workspace path retained for navigating back down after moving up. */
@@ -150,6 +153,15 @@ export const ISSUES_PANEL_REF = scopeThreadRef(
 const isPullRequestsPanelKey = (threadKey: string) =>
   threadKey.endsWith(":pull-requests-panel") || threadKey.endsWith(":issues-panel");
 
+/** One-based line and zero-based character, as the file editor places its caret. */
+export interface FileLocation {
+  readonly relativePath: string;
+  readonly line: number;
+  readonly character: number;
+}
+
+const DEFINITION_ORIGIN_LIMIT = 50;
+
 export interface ThreadRightPanelState {
   isOpen: boolean;
   activeSurfaceId: string | null;
@@ -198,7 +210,23 @@ interface RightPanelStoreState {
   openDevice: (ref: ScopedThreadRef, target: DeviceTabTarget, automatic?: boolean) => void;
   renameDevice: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
   openBrowser: (ref: ScopedThreadRef, tabId: string | null) => void;
-  openFile: (ref: ScopedThreadRef, relativePath: string, line?: number) => void;
+  openFile: (
+    ref: ScopedThreadRef,
+    relativePath: string,
+    line?: number,
+    character?: number,
+    readOnlyDefinition?: boolean,
+  ) => void;
+  /** Where each go-to-definition jump started, newest last; kept for this session only. */
+  definitionOriginsByThreadKey: Record<string, ReadonlyArray<FileLocation>>;
+  /**
+   * The newest reveal id issued per path this session. The file panel outlives its tabs and
+   * remembers the reveal it handled per path, so a reopened tab must not restart the count.
+   */
+  revealRequestIdByPath: Record<string, number>;
+  pushDefinitionOrigin: (ref: ScopedThreadRef, origin: FileLocation) => void;
+  /** Reopens the newest jump origin; false when there is none. */
+  returnToDefinitionOrigin: (ref: ScopedThreadRef) => boolean;
   /** Moves in place; "" opens the root explorer. folderTrail keeps the return path; keepSource opens beside the source. */
   navigateFolder: (
     ref: ScopedThreadRef,
@@ -311,11 +339,15 @@ const fileSurface = (
   relativePath: string,
   revealLine: number | null,
   revealRequestId: number,
+  revealCharacter?: number,
+  readOnlyDefinition?: boolean,
 ): RightPanelSurface => ({
   id: `file:${relativePath}`,
   kind: "file",
   relativePath,
   revealLine,
+  ...(readOnlyDefinition ? { readOnlyDefinition: true } : {}),
+  ...(revealLine !== null && revealCharacter !== undefined ? { revealCharacter } : {}),
   revealRequestId,
 });
 
@@ -408,6 +440,11 @@ export function pullRequestSurface(target: {
 
 /** A pending link belongs to the click that made it, not to a reload or a reopen. */
 const withoutReveal = (surface: RightPanelSurface): RightPanelSurface => {
+  // A restored tab must not pull focus to a caret placed in an earlier session.
+  if (surface.kind === "file" && surface.revealCharacter !== undefined) {
+    const { revealCharacter: _caret, ...rest } = surface;
+    return rest;
+  }
   if (surface.kind !== "pull-request" || surface.revealUrl === undefined) return surface;
   const { revealUrl: _pending, ...rest } = surface;
   return rest;
@@ -587,6 +624,12 @@ const closeAction = (
 function normalizeRevealLine(line: number | undefined): number | null {
   if (line === undefined || !Number.isFinite(line)) return null;
   return Math.max(1, Math.trunc(line));
+}
+
+function normalizeRevealCharacter(character: number | undefined): number | undefined {
+  return character !== undefined && Number.isSafeInteger(character) && character >= 0
+    ? character
+    : undefined;
 }
 
 export function migratePersistedRightPanelState(persistedState: unknown): {
@@ -787,6 +830,33 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       threadPanelVisibilityByThreadKey: {},
       userActionRevisionByThreadKey: {},
       closeRevisionByThreadKey: {},
+      definitionOriginsByThreadKey: {},
+      revealRequestIdByPath: {},
+      pushDefinitionOrigin: (ref, origin) =>
+        set((state) => {
+          const threadKey = scopedThreadKey(ref);
+          const origins = state.definitionOriginsByThreadKey[threadKey] ?? [];
+          return {
+            definitionOriginsByThreadKey: {
+              ...state.definitionOriginsByThreadKey,
+              [threadKey]: [...origins, origin].slice(-DEFINITION_ORIGIN_LIMIT),
+            },
+          };
+        }),
+      returnToDefinitionOrigin: (ref) => {
+        const threadKey = scopedThreadKey(ref);
+        const origins = get().definitionOriginsByThreadKey[threadKey] ?? [];
+        const origin = origins.at(-1);
+        if (origin === undefined) return false;
+        set((state) => ({
+          definitionOriginsByThreadKey: {
+            ...state.definitionOriginsByThreadKey,
+            [threadKey]: origins.slice(0, -1),
+          },
+        }));
+        get().openFile(ref, origin.relativePath, origin.line, origin.character);
+        return true;
+      },
       getUserActionRevision: (ref) =>
         get().userActionRevisionByThreadKey[scopedThreadKey(ref)] ?? 0,
       markUserAction: (ref) => {
@@ -1003,9 +1073,10 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           }));
         }),
-      openFile: (ref, requestedPath, line) =>
-        set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) => {
+      openFile: (ref, requestedPath, line, character, readOnlyDefinition) =>
+        set((state) => {
+          const issued: { path?: string; id?: number } = {};
+          const next = userAction(state, scopedThreadKey(ref), (current) => {
             if (requestedPath === ".") {
               return upsertSurface(current, singletonSurface("files"));
             }
@@ -1021,10 +1092,19 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               (surface): surface is Extract<RightPanelSurface, { kind: "file" }> =>
                 surface.id === surfaceId && surface.kind === "file",
             );
+            const revealRequestId =
+              Math.max(
+                existing?.revealRequestId ?? 0,
+                state.revealRequestIdByPath[relativePath] ?? 0,
+              ) + 1;
+            issued.path = relativePath;
+            issued.id = revealRequestId;
             const surface = fileSurface(
               relativePath,
               normalizeRevealLine(line),
-              (existing?.revealRequestId ?? 0) + 1,
+              revealRequestId,
+              normalizeRevealCharacter(character),
+              readOnlyDefinition,
             );
             return {
               ...current,
@@ -1036,8 +1116,13 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                   )
                 : [...withoutStandaloneExplorer, surface],
             };
-          }),
-        ),
+          });
+          if (issued.path === undefined || issued.id === undefined) return next;
+          return {
+            ...next,
+            revealRequestIdByPath: { ...state.revealRequestIdByPath, [issued.path]: issued.id },
+          };
+        }),
       navigateFolder: (ref, surfaceId, relativePath, folderTrail, keepSource = false) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
@@ -1359,7 +1444,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             !(threadKey in state.byThreadKey) &&
             !(threadKey in state.threadPanelVisibilityByThreadKey) &&
             !(threadKey in state.userActionRevisionByThreadKey) &&
-            !(threadKey in state.closeRevisionByThreadKey)
+            !(threadKey in state.closeRevisionByThreadKey) &&
+            !(threadKey in state.definitionOriginsByThreadKey)
           ) {
             return state;
           }
@@ -1370,11 +1456,14 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             state.userActionRevisionByThreadKey;
           const { [threadKey]: _closeRevision, ...closeRevisionByThreadKey } =
             state.closeRevisionByThreadKey;
+          const { [threadKey]: _origins, ...definitionOriginsByThreadKey } =
+            state.definitionOriginsByThreadKey;
           return {
             byThreadKey,
             threadPanelVisibilityByThreadKey,
             userActionRevisionByThreadKey,
             closeRevisionByThreadKey,
+            definitionOriginsByThreadKey,
           };
         }),
     }),

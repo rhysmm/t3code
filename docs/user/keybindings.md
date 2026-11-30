@@ -43,6 +43,38 @@ Remap under **Copy Link or Thread** and **Copy Number** in **Settings → Keybin
 - **iPad**: `Cmd+1`–`Cmd+9` open the first nine visible threads; `Cmd+K` opens the command palette (prefix with `>` for actions only); `Cmd+Shift+H` cycles host on a new thread. `Return` sends (`Shift+Return` for newline; `Cmd+Return` for opposite follow-up). Change Return behavior in **Settings → Keyboard**.
 - **Android**: Same composer Return behavior using `Ctrl` instead of `Cmd`. The on-screen keyboard's Return always inserts a newline.
 
+## Go to definition
+
+In a Python, TypeScript, or JavaScript file you can edit in the right panel, `mod`-click a
+name or put the caret on it and press `F12` to jump to its definition, including
+unsaved edits. As in VS Code, `mod`-click on a name goes to its definition in these
+files; add carets with `mod+d`, which selects the next match, or by dragging with
+`Alt` held. Go Back (`Ctrl+-` on macOS, `Alt+Left` on Windows and Linux) retraces
+your jumps one at a time, also from files that open read-only. These shortcuts are
+not configurable and work on web and desktop. Jumping needs edit access to the
+file: a file over 1 MB, or a connection without `filesystem:write`, opens
+read-only.
+
+Python uses an interpreter on the machine running T3 Code. When several
+environments fit the workspace, choose the interpreter with your project's
+dependencies. T3 Code remembers the choice. To switch, open a Python file and
+choose **Select Python interpreter**. If your environment is missing, enter the
+absolute path to its Python executable on the host. Definitions in packages installed outside
+the workspace open read-only. On a standalone T3 CLI host, install Node.js and
+make sure `node` is on the server's `PATH`.
+
+T3 Code discovers Python environments using Microsoft's Python Environment Tool
+(PET) from an installed VS Code Python extension, or from the executable specified
+by `T3CODE_PET_PATH` on the server. Without PET, it checks the workspace's
+`.venv` and `venv` directories and the server's `PATH`.
+
+For TypeScript and JavaScript, the lookup uses the TypeScript installed in the project's `node_modules`: TypeScript 7, TypeScript
+native preview, `@effect/tsgo`, or TypeScript 6 and older through the
+`typescript-language-server` that ships with T3 Code. Without any of them, T3 Code
+reports that none was found and `mod`-click adds carets again; install TypeScript
+in the project, then reload T3 Code. A remote connection needs the
+`terminal:operate` permission, because the server can run the project's code.
+
 ## Edit the configuration file
 
 Keybindings are stored on the environment's machine at `~/.t3/userdata/keybindings.json` as a JSON array:

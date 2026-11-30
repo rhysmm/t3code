@@ -40,7 +40,11 @@ beforeEach(() => {
   __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
   resetPreviewStateForTests();
   useClosedViewStore.setState({ entries: [] });
-  useRightPanelStore.setState({ byThreadKey: {}, userActionRevisionByThreadKey: {} });
+  useRightPanelStore.setState({
+    byThreadKey: {},
+    userActionRevisionByThreadKey: {},
+    revealRequestIdByPath: {},
+  });
 });
 
 describe("reopenClosedView", () => {
@@ -93,7 +97,10 @@ describe("reopenClosedView", () => {
       );
       expect(state.isOpen).toBe(true);
       expect(state.activeSurfaceId).toBe(expected.id);
-      expect(state.surfaces).toEqual([expected]);
+      // A reopened tab reveals again, under a fresh id.
+      expect(state.surfaces).toEqual([
+        expected.kind === "file" ? { ...expected, revealRequestId: expect.any(Number) } : expected,
+      ]);
       expect(openPreview).not.toHaveBeenCalled();
     },
   );

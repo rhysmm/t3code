@@ -19,6 +19,10 @@ const CLI_RUNTIME_EXTERNAL_PREFIXES = [
   "node-addon-api",
   "bufferutil",
   "utf-8-validate",
+  // Never imported: go-to-definition runs its CLI by path as a child process.
+  "pyright",
+  "fsevents",
+  "typescript-language-server",
 ] as const;
 
 // Match Cursor dependency boundaries so zod does not externalize zod-to-json-schema.

@@ -13045,5 +13045,18 @@
   "53f3b830cd63ca60": "Cancelar alterações",
   "bb9faaf368769dc3": "Mostrar arquivo",
   "31d5360388cb9a35": "Não foi possível carregar as equipes do GitHub",
-  "963c1be30e80f725": "Primeira página"
+  "963c1be30e80f725": "Primeira página",
+  "be7e4450f922d687": "Selecionar interpretador Python",
+  "dbdb56b451f40693": "O T3 Code usará este interpretador para encontrar definições Python neste espaço de trabalho.",
+  "b66705cc9784831b": "Caminho absoluto do interpretador no host do T3",
+  "3569b781977a1b74": "Insira o caminho absoluto de um interpretador Python executável.",
+  "c62552ea0be44fd7": "Usar interpretador",
+  "61d471b8114c6ca7": "Procurando a definição…",
+  "8ec37feb0bb2b5dc": "Não foi possível ir para a definição",
+  "f71b83bc9731cacd": "Nenhuma definição encontrada",
+  "228bfdab4f94b443": "A definição está fora deste projeto",
+  "60cf2695d1d5225b": "Servidor de linguagem Python indisponível",
+  "7f75786819f19f32": "Se você usa a CLI independente do T3, instale o Node.js na máquina que executa o T3 Code e verifique se node está no PATH.",
+  "d7e8ead715a52732": "Nenhum servidor de linguagem TypeScript encontrado",
+  "19f50f63c484963e": "Ir para a definição precisa do TypeScript instalado no node_modules do projeto. Instale-o e recarregue o T3 Code."
 }

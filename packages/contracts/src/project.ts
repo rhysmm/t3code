@@ -615,3 +615,78 @@ export class ProjectWriteFileError extends Schema.TaggedError<ProjectWriteFileEr
     } as any);
   }
 }
+
+/** Files go-to-definition can look into, by extension, with their Language Server Protocol id. */
+const GO_TO_DEFINITION_LANGUAGE_IDS: Readonly<Record<string, string>> = {
+  py: "python",
+  pyi: "python",
+  ts: "typescript",
+  mts: "typescript",
+  cts: "typescript",
+  tsx: "typescriptreact",
+  js: "javascript",
+  mjs: "javascript",
+  cjs: "javascript",
+  jsx: "javascriptreact",
+};
+
+/** The language id go-to-definition uses for a path, or undefined when it does not apply. */
+export const goToDefinitionLanguageId = (relativePath: string): string | undefined => {
+  const extension = /\.([^./\\]+)$/.exec(relativePath)?.[1]?.toLowerCase();
+  return extension !== undefined && Object.hasOwn(GO_TO_DEFINITION_LANGUAGE_IDS, extension)
+    ? GO_TO_DEFINITION_LANGUAGE_IDS[extension]
+    : undefined;
+};
+
+/** Zero-based line and UTF-16 character, as the Language Server Protocol counts them. */
+export const ProjectTextPosition = Schema.Struct({
+  line: NonNegativeInt,
+  character: NonNegativeInt,
+});
+export type ProjectTextPosition = typeof ProjectTextPosition.Type;
+
+export const ProjectGoToDefinitionInput = Schema.Struct({
+  cwd: TrimmedNonEmptyString,
+  relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_READ_FILE_PATH_MAX_LENGTH)),
+  position: ProjectTextPosition,
+  /** Omitted for automatic selection, null to list interpreters, or a discovered path to select. */
+  pythonInterpreterPath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  pythonInterpreterOnly: Schema.optional(Schema.Boolean),
+  /** The editor's buffer, which can be ahead of the saved file. */
+  contents: Schema.String,
+});
+export type ProjectGoToDefinitionInput = typeof ProjectGoToDefinitionInput.Type;
+
+export const ProjectGoToDefinitionResult = Schema.Union([
+  Schema.TaggedStruct("Found", {
+    relativePath: Schema.NonEmptyString,
+    position: ProjectTextPosition,
+  }),
+  Schema.TaggedStruct("NotFound", {}),
+  Schema.TaggedStruct("FoundExternal", {
+    absolutePath: Schema.NonEmptyString,
+    position: ProjectTextPosition,
+  }),
+  Schema.TaggedStruct("OutsideWorkspace", {}),
+  Schema.TaggedStruct("SelectPythonInterpreter", { interpreters: Schema.Array(Schema.String) }),
+  Schema.TaggedStruct("PythonInterpreterSelected", {}),
+  /** No language server could be found for the workspace. */
+  Schema.TaggedStruct("Unavailable", {}),
+]);
+export type ProjectGoToDefinitionResult = typeof ProjectGoToDefinitionResult.Type;
+
+export class ProjectGoToDefinitionError extends Schema.TaggedError<ProjectGoToDefinitionError>()(
+  "ProjectGoToDefinitionError",
+  {
+    relativePath: Schema.String,
+    /** Set when the file is not inside a known workspace; otherwise the language server failed. */
+    failure: Schema.optional(ProjectFileFailure),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return this.failure === undefined
+      ? `The language server could not look up a definition in '${this.relativePath}'.`
+      : `'${this.relativePath}' is not inside a known workspace.`;
+  }
+}

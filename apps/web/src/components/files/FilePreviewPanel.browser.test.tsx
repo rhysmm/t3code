@@ -1,12 +1,19 @@
 import { DEFAULT_THEMES, preloadHighlighter, VirtualizedFile } from "@pierre/diffs";
-import { EnvironmentId, ThreadId, type ProjectReadFileResult } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectGoToDefinitionError,
+  ThreadId,
+  type ProjectReadFileResult,
+} from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { StrictMode, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { cdp, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 import appCss from "~/index.css?inline";
 import { isMacPlatform } from "~/lib/utils";
+import { ToastProvider, toastManager } from "~/components/ui/toast";
 import {
   createWorkspaceFocusController,
   startWorkspaceFocus,
@@ -22,6 +29,8 @@ const state = vi.hoisted(() => ({
   desktopFileBridge: undefined as ReturnType<
     typeof import("./useLocalTextFile").getLocalTextFileBridge
   >,
+  goToDefinition: vi.fn(),
+  canWriteFiles: true,
   assetUrl: { _tag: "Loading" } as import("~/assets/assetUrls").AssetUrlState,
   assetResources: [] as Array<import("@t3tools/contracts").AssetResource>,
   mintUrl: vi.fn<() => Promise<string | null>>(),
@@ -38,7 +47,8 @@ vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   readEnvironmentScope: () => true,
-  useEnvironmentScope: () => true,
+  useEnvironmentScope: ((_environmentId: unknown, scope: string) =>
+    scope !== "filesystem:write" || state.canWriteFiles) as never,
 }));
 vi.mock(import("~/state/filesystem"), async (original) => ({
   ...(await original()),
@@ -46,8 +56,26 @@ vi.mock(import("~/state/filesystem"), async (original) => ({
 }));
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
-  useAtomCommand: (() => state.writeFile) as never,
+  useAtomCommand: ((command: { label: string }) =>
+    command.label === "environment-data:projects:go-to-definition"
+      ? state.goToDefinition
+      : state.writeFile) as never,
 }));
+vi.mock(import("~/state/projects"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  const permitted = Atom.make(true);
+  return {
+    ...actual,
+    projectEnvironment: {
+      ...actual.projectEnvironment,
+      goToDefinition: {
+        ...actual.projectEnvironment.goToDefinition,
+        permissionAtom: () => permitted,
+      },
+    },
+  };
+});
 vi.mock(import("~/state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
@@ -193,6 +221,9 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
 import FilePreviewPanel from "./FilePreviewPanel";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
+import { useRightPanelStore } from "~/rightPanelStore";
+import { useUnavailableWorkspaces } from "./useFileDefinitionNavigation";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
@@ -213,8 +244,17 @@ function setup() {
   let mints = 0;
   state.mintUrl.mockReset().mockImplementation(async () => `/assets/report.docx?mint=${++mints}`);
   state.writeFile.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  state.goToDefinition.mockReset();
+  state.canWriteFiles = true;
   return {
     [Symbol.dispose]() {
+      useRightPanelStore.setState({
+        byThreadKey: {},
+        definitionOriginsByThreadKey: {},
+        revealRequestIdByPath: {},
+      });
+      useRightPanelStore.persist.clearStorage();
+      useUnavailableWorkspaces.setState({ keys: new Set() });
       for (const [index, key] of keys.entries()) {
         const value = previous[index];
         if (value == null) localStorage.removeItem(key);
@@ -241,7 +281,8 @@ function markdownPreview(
 function filePreview(
   relativePath: string,
   workspaceMutationId: string | null = null,
-  reveal: { line: number; requestId: number } | null = null,
+  reveal: { line: number | null; character?: number | null; requestId: number } | null = null,
+  readOnlyDefinition = false,
 ) {
   return (
     <FilePreviewPanel
@@ -254,7 +295,9 @@ function filePreview(
       keybindings={[]}
       availableEditors={[]}
       openInShortcutEnabled={false}
+      readOnlyDefinition={readOnlyDefinition}
       revealLine={reveal?.line ?? null}
+      revealCharacter={reveal?.character ?? null}
       revealRequestId={reveal?.requestId ?? 0}
       onOpenFile={vi.fn()}
       onNavigateFolder={vi.fn()}
@@ -389,7 +432,8 @@ describe("desktop files outside the workspace", () => {
   it.each([
     { kind: "remote", local: false, platform: "darwin" },
     { kind: "non-native", local: true, platform: "win32" },
-  ])("does not open desktop files for a $kind environment", async ({ local, platform }) => {
+    { kind: "package definition", local: true, platform: "darwin" },
+  ])("keeps $kind files read-only", async ({ kind, local, platform }) => {
     using _settings = setup();
     state.localEnvironment = local;
     state.localFileConfig = true;
@@ -407,7 +451,9 @@ describe("desktop files outside the workspace", () => {
       byteLength: contents.length,
       truncated: false,
     };
-    await using screen = await render(filePreview(absolutePath));
+    await using screen = await render(
+      filePreview(absolutePath, null, null, kind === "package definition"),
+    );
 
     await expect.element(screen.getByText("preview only", { exact: true })).toBeVisible();
     await expect
@@ -507,6 +553,267 @@ describe("source file focus", () => {
     (fileRow.element() as HTMLElement).focus();
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(editorHasFocus);
+  });
+});
+
+describe("go to definition", () => {
+  // Renders the active file tab the way the right panel does, so jumps and Go Back reach it.
+  function RightPanelFile() {
+    const panel = useRightPanelStore((store) => store.byThreadKey[scopedThreadKey(threadRef)]);
+    const surface = panel?.surfaces.find((entry) => entry.id === panel.activeSurfaceId);
+    if (surface?.kind !== "file") return null;
+    return (
+      <div style={{ width: 520, height: 400, display: "flex", flexDirection: "column" }}>
+        {filePreview(surface.relativePath, null, {
+          line: surface.revealLine,
+          character: surface.revealCharacter ?? null,
+          requestId: surface.revealRequestId,
+        })}
+      </div>
+    );
+  }
+
+  it("jumps from a mod-clicked token on a wrapped line and from F12, then goes back through both", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const wrapped = `const value = "${"wrap ".repeat(40)}" + bar(foo);`;
+    const contents = `const foo = 1;\n${wrapped}\n`;
+    state.file = {
+      relativePath: "app.ts",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+    const found = (line: number, character: number) =>
+      AsyncResult.success({ _tag: "Found", relativePath: "app.ts", position: { line, character } });
+    state.goToDefinition
+      .mockResolvedValueOnce(found(0, 6))
+      .mockResolvedValueOnce(found(1, wrapped.indexOf("foo")));
+    const mac = isMacPlatform(navigator.platform);
+    const mod = mac ? "Meta" : "Control";
+    useRightPanelStore.getState().openFile(threadRef, "app.ts");
+
+    await using _screen = await render(<RightPanelFile />);
+    const shadow = () =>
+      [...document.querySelectorAll(".file-preview-virtualizer *")].find((el) => el.shadowRoot)
+        ?.shadowRoot ?? null;
+    const token = (text: string, line: number) =>
+      [
+        ...(shadow()?.querySelectorAll<HTMLElement>(`[data-line="${line}"] [data-char]`) ?? []),
+      ].find((element) => element.textContent === text);
+    const carets = () => shadow()?.querySelectorAll("[data-caret]").length ?? 0;
+    await vi.waitFor(() => expect(shadow()?.querySelector("[data-content]")).toBeTruthy());
+    await vi.waitFor(() => expect(token("bar", 2)).toBeDefined());
+    const bar = token("bar", 2)!;
+    expect(
+      bar.getBoundingClientRect().top,
+      "bar must sit on a wrapped row of its line",
+    ).toBeGreaterThan(token("const", 2)!.getBoundingClientRect().bottom);
+
+    await userEvent.click(token("foo", 1)!);
+    await userEvent.keyboard(`{${mod}>}`);
+    await userEvent.click(bar);
+    await userEvent.keyboard(`{/${mod}}`);
+
+    expect(state.goToDefinition).toHaveBeenCalledWith({
+      environmentId,
+      input: {
+        cwd: "/workspace",
+        relativePath: "app.ts",
+        position: { line: 1, character: wrapped.indexOf("bar") },
+        contents,
+      },
+    });
+    await vi.waitFor(() =>
+      expect(useRightPanelStore.getState().definitionOriginsByThreadKey).toEqual({
+        [scopedThreadKey(threadRef)]: [
+          { relativePath: "app.ts", line: 2, character: wrapped.indexOf("bar") },
+        ],
+      }),
+    );
+    expect(carets(), "the mod-click left its extra caret behind").toBe(1);
+
+    await userEvent.keyboard("{F12}");
+    await vi.waitFor(() =>
+      expect(state.goToDefinition).toHaveBeenLastCalledWith({
+        environmentId,
+        input: expect.objectContaining({ position: { line: 0, character: 6 } }),
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(
+        useRightPanelStore.getState().definitionOriginsByThreadKey[scopedThreadKey(threadRef)],
+      ).toHaveLength(2),
+    );
+
+    const goBack = mac ? "{Control>}-{/Control}" : "{Alt>}{ArrowLeft}{/Alt}";
+    await userEvent.keyboard(goBack);
+    await userEvent.keyboard(goBack);
+    await vi.waitFor(() =>
+      expect(
+        useRightPanelStore.getState().definitionOriginsByThreadKey[scopedThreadKey(threadRef)],
+      ).toEqual([]),
+    );
+    await userEvent.keyboard("Z");
+    await vi.waitFor(() => expect(state.optimistic?.contents).toContain(" + Zbar(foo);"));
+    expect(carets()).toBe(1);
+  });
+
+  it("chooses a Python interpreter without jumping away from the open file", async () => {
+    using _settings = setup();
+    const contents = "from example import total\n";
+    state.file = {
+      relativePath: "app.py",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+    const interpreter = "/envs/example/bin/python";
+    state.goToDefinition
+      .mockResolvedValueOnce(
+        AsyncResult.success({
+          _tag: "SelectPythonInterpreter",
+          interpreters: [],
+        }),
+      )
+      .mockResolvedValueOnce(
+        AsyncResult.success({ _tag: "SelectPythonInterpreter", interpreters: [] }),
+      )
+      .mockResolvedValueOnce(
+        AsyncResult.success({
+          _tag: "PythonInterpreterSelected",
+        }),
+      );
+    useRightPanelStore.getState().openFile(threadRef, "app.py");
+
+    await using screen = await render(<RightPanelFile />);
+    await userEvent.click(screen.getByRole("button", { name: "Select Python interpreter" }));
+    const input = page.getByRole("textbox", { name: "Absolute interpreter path on the T3 host" });
+    const submit = page.getByRole("button", { name: "Use interpreter" });
+    await input.fill("/missing");
+    await userEvent.click(submit);
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent("Enter the absolute path to an executable Python interpreter.");
+    await expect.element(input).toHaveValue("/missing");
+    await input.fill(interpreter);
+    await userEvent.click(submit);
+    expect(state.goToDefinition).toHaveBeenLastCalledWith({
+      environmentId,
+      input: expect.objectContaining({
+        pythonInterpreterPath: interpreter,
+        pythonInterpreterOnly: true,
+      }),
+    });
+    expect(
+      useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)]?.activeSurfaceId,
+    ).toBe("file:app.py");
+  });
+
+  it("leaves mod-click to Pierre once a workspace has no language server", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const contents = "const foo = bar;\n";
+    state.file = {
+      relativePath: "app.ts",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+    state.goToDefinition.mockResolvedValue(AsyncResult.success({ _tag: "Unavailable" }));
+    using toasts = vi.spyOn(toastManager, "add");
+    const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    useRightPanelStore.getState().openFile(threadRef, "app.ts");
+
+    await using _screen = await render(<RightPanelFile />);
+    const token = (text: string) =>
+      [
+        ...([...document.querySelectorAll(".file-preview-virtualizer *")]
+          .find((el) => el.shadowRoot)
+          ?.shadowRoot?.querySelectorAll<HTMLElement>('[data-line="1"] [data-char]') ?? []),
+      ].find((element) => element.textContent === text);
+    await vi.waitFor(() => expect(token("bar")).toBeDefined());
+    for (const text of ["bar", "foo"]) {
+      await userEvent.keyboard(`{${mod}>}`);
+      await userEvent.click(token(text)!);
+      await userEvent.keyboard(`{/${mod}}`);
+    }
+
+    await vi.waitFor(() => expect(toasts).toHaveBeenCalledOnce());
+    expect(state.goToDefinition).toHaveBeenCalledOnce();
+  });
+
+  it("tells the user when a lookup fails", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const contents = "const foo = bar;\n";
+    state.file = {
+      relativePath: "app.ts",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+    state.goToDefinition.mockResolvedValue(
+      AsyncResult.failure(Cause.fail(new ProjectGoToDefinitionError({ relativePath: "app.ts" }))),
+    );
+    useRightPanelStore.getState().openFile(threadRef, "app.ts");
+
+    await using _screen = await render(
+      <ToastProvider>
+        <RightPanelFile />
+      </ToastProvider>,
+    );
+    const bar = () =>
+      [
+        ...([...document.querySelectorAll(".file-preview-virtualizer *")]
+          .find((el) => el.shadowRoot)
+          ?.shadowRoot?.querySelectorAll<HTMLElement>('[data-line="1"] [data-char]') ?? []),
+      ].find((element) => element.textContent === "bar");
+    await vi.waitFor(() => expect(bar()).toBeDefined());
+    await userEvent.click(bar()!);
+    await userEvent.keyboard("{F12}");
+
+    await vi.waitFor(() => expect(state.goToDefinition).toHaveBeenCalledOnce());
+    await expect.element(page.getByText("Could not go to definition")).toBeVisible();
+  });
+
+  it("goes back from a jump into a file shown read-only", async () => {
+    using _settings = setup();
+    state.canWriteFiles = false;
+    const contents = "declare const document: Document;\n";
+    state.file = {
+      relativePath: "lib.d.ts",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+    const panels = useRightPanelStore.getState();
+    panels.openFile(threadRef, "app.ts");
+    panels.pushDefinitionOrigin(threadRef, { relativePath: "app.ts", line: 2, character: 4 });
+    panels.openFile(threadRef, "lib.d.ts", 1, 14);
+
+    await using _screen = await render(<RightPanelFile />);
+    await vi.waitFor(() =>
+      expect(document.activeElement?.querySelector(".file-preview-virtualizer")).toBeTruthy(),
+    );
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform) ? "{Control>}-{/Control}" : "{Alt>}{ArrowLeft}{/Alt}",
+    );
+
+    const panel = useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)];
+    expect(panel?.activeSurfaceId).toBe("file:app.ts");
+    expect(panel?.surfaces.find((surface) => surface.id === "file:app.ts")).toMatchObject({
+      revealLine: 2,
+      revealCharacter: 4,
+    });
   });
 });
 
