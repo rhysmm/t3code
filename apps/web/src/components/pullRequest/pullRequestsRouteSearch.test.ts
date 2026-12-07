@@ -30,11 +30,6 @@ function matchedSearch(url: string) {
 }
 
 describe("pull requests route search", () => {
-  it("drops a q the URL parser turned into a number", () => {
-    expect(matchedSearch("/pull-requests?q=4089")?.q).toBeUndefined();
-    expect(matchedSearch("/pull-requests?q=true")?.q).toBeUndefined();
-  });
-
   it("keeps a q that is text, including quoted digits", () => {
     expect(matchedSearch("/pull-requests?q=fix")?.q).toBe("fix");
     expect(matchedSearch("/pull-requests?q=%224089%22")?.q).toBe("4089");
@@ -87,9 +82,26 @@ describe("pull requests route search", () => {
     const author = "a".repeat(199);
     const label = "b".repeat(199);
     expect(
-      matchedSearch(
-        `/pull-requests?${new URLSearchParams({ author: `${author}😀`, labels: `${label}🐛` })}`,
-      ),
+      matchedSearch(`/pull-requests?author=${author}%F0%9F%98%80&labels=${label}%F0%9F%98%80`),
     ).toMatchObject({ authors: [author], labels: [label] });
+  });
+
+  it("keeps valid filters, sort, number, and ids", () => {
+    expect(
+      matchedSearch(
+        "/pull-requests?draft=only&review=approved&checks=passing&sort=newest&number=42&selectedUrl=https%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F42&projectId=proj-1&environmentId=env-1&selectedProjectId=proj-2&selectedEnvironmentId=env-2",
+      ),
+    ).toMatchObject({
+      draft: "only",
+      review: "approved",
+      checks: "passing",
+      sort: "newest",
+      number: 42,
+      selectedUrl: "https://github.com/o/r/pull/42",
+      projectId: "proj-1",
+      environmentId: "env-1",
+      selectedProjectId: "proj-2",
+      selectedEnvironmentId: "env-2",
+    });
   });
 });

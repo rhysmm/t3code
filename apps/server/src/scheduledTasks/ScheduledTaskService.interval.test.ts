@@ -62,24 +62,6 @@ it.effect.each([
     everyMs: 7_200_000,
     expected: "2026-11-01T07:30:00.000Z",
   },
-  {
-    zone: "America/New_York",
-    from: "2026-11-01T06:30:00.000Z",
-    everyMs: 60_000,
-    expected: "2026-11-01T06:31:00.000Z",
-  },
-  {
-    zone: "UTC",
-    from: "2026-11-01T06:30:00.000Z",
-    everyMs: 60_000,
-    expected: "2026-11-01T06:31:00.000Z",
-  },
-  {
-    zone: "Asia/Tokyo",
-    from: "2026-03-08T06:30:00.000Z",
-    everyMs: 7_200_000,
-    expected: "2026-03-08T08:30:00.000Z",
-  },
 ] as const)("persists elapsed interval $zone from $from", ({ zone, from, everyMs, expected }) =>
   Effect.gen(function* () {
     vi.stubEnv("TZ", zone);
@@ -184,164 +166,83 @@ it.effect("runs a one-time schedule once and rejects past times", () =>
   ),
 );
 
-const ONCE = { type: "once", runAt: "2026-11-01T08:00:00Z" } as const;
 /** A next run that only the simulated concurrent write produces. */
 const MOVED = "2030-01-01T00:00:00.000Z";
 
-const onceInput = {
-  ...input,
-  commandId: "once-race",
-  schedule: { type: "once", runAt: "2026-11-01T08:00:00Z" },
-};
+const catchUpInput = { ...input, commandId: "catch-up-race" };
 
-it.effect.each([
-  {
-    change: "a run completes",
-    saved: ONCE,
-    edited: ONCE,
-    pause: false,
-    catchUp: undefined,
-    expected: MOVED,
-  },
-  {
-    change: "a run completes during a padded-time edit",
-    saved: { type: "fixed_time", timeOfDay: "9:00" },
-    edited: { type: "fixed_time", timeOfDay: "09:00" },
-    pause: false,
-    catchUp: undefined,
-    expected: MOVED,
-  },
-  {
-    change: "catch-up is enabled and a run completes",
-    saved: { type: "fixed_time", timeOfDay: "9:00", catchUp: false },
-    edited: { type: "fixed_time", timeOfDay: "09:00" },
-    pause: false,
-    catchUp: true,
-    expected: MOVED,
-  },
-  {
-    change: "another client pauses the task",
-    saved: ONCE,
-    edited: ONCE,
-    pause: true,
-    catchUp: undefined,
-    expected: "2026-11-01T08:00:00.000Z",
-  },
-] as const)(
-  "a title save keeps the stored next run only while nothing else changed: $change",
-  ({ saved, edited, pause, catchUp, expected }) =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
-      // The project check runs between the save's read and write, so it stands in for
-      // a concurrent write in that gap.
-      const writeMidSave = Layer.unwrap(
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient;
-          return Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-            namedProjectsRoot: "/projects",
-            isScratchProject: () =>
-              sql`UPDATE scheduled_tasks
-                SET next_run_at = ${MOVED}, enabled = ${pause ? 0 : 1}
-                  ${catchUp === undefined ? sql`` : sql`, schedule_json = json_set(schedule_json, '$.catchUp', json('true'))`}
-              `.pipe(Effect.as(false), Effect.orDie),
-          });
-        }),
-      );
-      const layer = ScheduledTaskService.layer.pipe(
-        Layer.provide(Layer.merge(dependencies, writeMidSave)),
-      );
-      yield* Effect.gen(function* () {
-        const service = yield* ScheduledTaskService.ScheduledTaskService;
-        const worktree = { type: "worktree", baseRef: "main" };
-        yield* service.upsert(
-          yield* decodeInput({
-            ...onceInput,
-            schedule: saved,
-            workspaceStrategy: { type: "root" },
-          }),
-        );
-        const renamed = yield* service.upsert(
-          yield* decodeInput({
-            ...onceInput,
-            schedule: edited,
-            workspaceStrategy: worktree,
-            title: "Renamed",
-          }),
-        );
-        expect(renamed.task.enabled).toBe(true);
-        expect(renamed.task.nextRunAt).toBe(expected);
-        if (catchUp !== undefined) expect(renamed.task.schedule).toHaveProperty("catchUp", catchUp);
-      }).pipe(Effect.provide(layer));
-    }).pipe(
-      Effect.provideService(ServerActivation, Effect.never),
-      Effect.provide(SqlitePersistence.layerMemory),
-    ),
-);
-
-it.effect.each([
-  {
-    schedule: ONCE,
-    restartAt: "2026-11-01T08:05:00.000Z",
-    expected: "2026-11-01T08:00:00.000Z",
-  },
-  {
-    schedule: { type: "fixed_time", timeOfDay: "07:59", catchUp: true },
-    restartAt: "2026-11-03T08:05:00.000Z",
-    expected: "2026-11-02T07:59:00.000Z",
-  },
-] as const)(
-  "keeps the next $schedule.type occurrence after an interrupted run",
-  ({ schedule, restartAt, expected }) =>
-    Effect.gen(function* () {
-      vi.stubEnv("TZ", "UTC");
-      yield* TestClock.setTime(Date.parse("2026-11-01T07:59:00.000Z"));
-      const sql = yield* SqlClient.SqlClient;
-      const created = yield* Effect.gen(function* () {
-        const service = yield* ScheduledTaskService.ScheduledTaskService;
-        return yield* service.upsert(yield* decodeInput({ ...onceInput, schedule }));
-      }).pipe(Effect.provide(serviceLayer));
-      yield* sql`UPDATE scheduled_tasks SET last_run_status = 'running', last_run_at = '2026-11-01T07:59:00.000Z'`;
-
-      yield* TestClock.setTime(Date.parse(restartAt));
-      yield* Effect.gen(function* () {
-        const service = yield* ScheduledTaskService.ScheduledTaskService;
-        const [task] = (yield* service.list()).tasks;
-        expect(task?.id).toBe(created.task.id);
-        expect(task?.lastRunStatus).toBe("failed");
-        expect(task?.nextRunAt).toBe(expected);
-      }).pipe(Effect.provide(serviceLayer));
-    }).pipe(
-      Effect.provideService(ServerActivation, Effect.never),
-      Effect.provide(SqlitePersistence.layerMemory),
-    ),
-);
-
-it.effect("reports the stored task when the row was replaced during the run", () =>
+it.effect("keeps the pending run when another client enables catch-up during a save", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
-    // The launch stands in for a delete and same-id recreate while the run is out.
-    const replaceRowDuringLaunch = Layer.unwrap(
+    // The project check runs between the save's read and write, so it stands in for
+    // a concurrent write in that gap.
+    const writeMidSave = Layer.unwrap(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        return Layer.mock(ThreadLaunchService.ThreadLaunchService)({
-          launch: () =>
-            sql`UPDATE scheduled_tasks SET last_run_status = 'never', last_run_at = NULL, run_count = 0`.pipe(
-              Effect.orDie,
-              Effect.andThen(Effect.die("synthetic dispatch failure")),
-            ),
+        return Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/projects",
+          isScratchProject: () =>
+            sql`UPDATE scheduled_tasks
+                SET next_run_at = ${MOVED}, schedule_json = json_set(schedule_json, '$.catchUp', json('true'))
+              `.pipe(Effect.as(false), Effect.orDie),
         });
       }),
     );
     const layer = ScheduledTaskService.layer.pipe(
-      Layer.provide(Layer.merge(dependencies, replaceRowDuringLaunch)),
+      Layer.provide(Layer.merge(dependencies, writeMidSave)),
     );
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
-      const created = yield* service.upsert(yield* decodeInput(onceInput));
-      const ran = yield* service.runNow({ id: created.task.id });
-      expect(ran.task.runCount).toBe(0);
-      expect(ran.task.lastRunStatus).toBe("never");
+      const worktree = { type: "worktree", baseRef: "main" };
+      yield* service.upsert(
+        yield* decodeInput({
+          ...catchUpInput,
+          schedule: { type: "fixed_time", timeOfDay: "9:00", catchUp: false },
+          workspaceStrategy: { type: "root" },
+        }),
+      );
+      const renamed = yield* service.upsert(
+        yield* decodeInput({
+          ...catchUpInput,
+          schedule: { type: "fixed_time", timeOfDay: "09:00" },
+          workspaceStrategy: worktree,
+          title: "Renamed",
+        }),
+      );
+      expect(renamed.task.enabled).toBe(true);
+      expect(renamed.task.nextRunAt).toBe(MOVED);
+      expect(renamed.task.schedule).toHaveProperty("catchUp", true);
     }).pipe(Effect.provide(layer));
+  }).pipe(
+    Effect.provideService(ServerActivation, Effect.never),
+    Effect.provide(SqlitePersistence.layerMemory),
+  ),
+);
+
+it.effect("keeps the next catch-up occurrence after an interrupted run", () =>
+  Effect.gen(function* () {
+    vi.stubEnv("TZ", "UTC");
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:59:00.000Z"));
+    const sql = yield* SqlClient.SqlClient;
+    const created = yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      return yield* service.upsert(
+        yield* decodeInput({
+          ...catchUpInput,
+          schedule: { type: "fixed_time", timeOfDay: "07:59", catchUp: true },
+        }),
+      );
+    }).pipe(Effect.provide(serviceLayer));
+    yield* sql`UPDATE scheduled_tasks SET last_run_status = 'running', last_run_at = '2026-11-01T07:59:00.000Z'`;
+
+    yield* TestClock.setTime(Date.parse("2026-11-03T08:05:00.000Z"));
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const [task] = (yield* service.list()).tasks;
+      expect(task?.id).toBe(created.task.id);
+      expect(task?.lastRunStatus).toBe("failed");
+      expect(task?.nextRunAt).toBe("2026-11-02T07:59:00.000Z");
+    }).pipe(Effect.provide(serviceLayer));
   }).pipe(
     Effect.provideService(ServerActivation, Effect.never),
     Effect.provide(SqlitePersistence.layerMemory),

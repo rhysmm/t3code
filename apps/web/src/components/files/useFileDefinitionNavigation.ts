@@ -102,7 +102,7 @@ export function useFileDefinitionNavigation(target: {
     const loading: NonNullable<typeof loadingRef.current> = {
       timer: setTimeout(() => {
         loading.toastId = toastManager.add(
-          stackedThreadToast({ type: "loading", title: gt("Looking up definition…") }),
+          stackedThreadToast({ type: "loading", title: gt`Looking up definition…` }),
         );
       }, LOADING_TOAST_DELAY_MS),
     };
@@ -124,9 +124,9 @@ export function useFileDefinitionNavigation(target: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Could not go to definition"),
+          title: gt`Could not go to definition`,
           description:
-            thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt("An error occurred."),
+            thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`An error occurred.`,
         }),
       );
       return;
@@ -161,11 +161,11 @@ export function useFileDefinitionNavigation(target: {
         return;
       }
       case "NotFound":
-        toastManager.add(stackedThreadToast({ type: "info", title: gt("No definition found") }));
+        toastManager.add(stackedThreadToast({ type: "info", title: gt`No definition found` }));
         return;
       case "OutsideWorkspace":
         toastManager.add(
-          stackedThreadToast({ type: "info", title: gt("The definition is outside this project") }),
+          stackedThreadToast({ type: "info", title: gt`The definition is outside this project` }),
         );
         return;
       case "Unavailable": {
@@ -173,10 +173,8 @@ export function useFileDefinitionNavigation(target: {
           toastManager.add(
             stackedThreadToast({
               type: "warning",
-              title: gt("Python language server unavailable"),
-              description: gt(
-                "If you run the standalone T3 CLI, install Node.js on the machine running T3 Code and make sure node is on its PATH.",
-              ),
+              title: gt`Python language server unavailable`,
+              description: gt`If you run the standalone T3 CLI, install Node.js on the machine running T3 Code and make sure node is on its PATH.`,
             }),
           );
           return;
@@ -188,10 +186,8 @@ export function useFileDefinitionNavigation(target: {
         toastManager.add(
           stackedThreadToast({
             type: "warning",
-            title: gt("No TypeScript language server found"),
-            description: gt(
-              "Go to definition needs TypeScript installed in the project's node_modules. Install it, then reload T3 Code.",
-            ),
+            title: gt`No TypeScript language server found`,
+            description: gt`Go to definition needs TypeScript installed in the project's node_modules. Install it, then reload T3 Code.`,
           }),
         );
         return;

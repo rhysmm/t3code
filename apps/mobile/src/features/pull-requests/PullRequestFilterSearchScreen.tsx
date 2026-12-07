@@ -3,6 +3,11 @@ import { LegendList } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
+  applyPullRequestFilterChange,
+  parsePullRequestQuery,
+  pullRequestMenuFilters,
+} from "@t3tools/client-runtime/pull-request-query";
+import {
   EnvironmentId,
   MAX_PULL_REQUEST_AUTHOR_FILTERS,
   ProjectId,
@@ -21,6 +26,7 @@ import { SelectionRow } from "../../components/ui/SelectionRow";
 import { useGT } from "gt-react-native";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useDebouncedValue } from "../../state/queries";
+import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import {
   pullRequestAuthorKey,
   pullRequestFilterChoices,
@@ -29,6 +35,7 @@ import {
   pullRequestTeamLabel,
   selectedPullRequestAuthors,
   togglePullRequestAuthor,
+  toggledPullRequestLabels,
 } from "./pullRequestList";
 import { PullRequestLabelDot } from "./PullRequestLabelDot";
 import { PullRequestSearchSheet } from "./PullRequestSearchSheet";
@@ -69,6 +76,11 @@ export function PullRequestFilterSearchScreen({
   const { kind, environmentId, environmentIds, suggestions, labelColors } = route.params;
   const listControls = usePullRequestListControls();
   const controls = listControls.controlsFor(environmentId);
+  const workspace = useWorkspaceTabs();
+  const tab = workspace?.state.tabs.pullRequests;
+  const typedQuery = !tab || tab.searchMode === "resting" ? "" : tab.query;
+  const typedFilters = parsePullRequestQuery(typedQuery).filters;
+  const menuFilters = pullRequestMenuFilters(typedFilters, controls.filters);
   const [query, setQuery] = useState("");
   const typed = query.trim().slice(0, 100);
   const sent = useDebouncedValue(typed, 250);
@@ -85,7 +97,8 @@ export function PullRequestFilterSearchScreen({
     })),
   );
   const hosted = useAtomValue(optionsFamily(key));
-  const selectedTeam = controls.filters.authorTeam;
+  const selectedLabels = controls.filters.labels?.flat() ?? [];
+  const selectedTeam = menuFilters.authorTeam;
   const selectedTeamKey = selectedTeam ? pullRequestTeamKey(selectedTeam) : undefined;
   const answers = settled ? hosted.values : [];
   const teams = new Map<string, PullRequestAuthorTeam>();
@@ -98,8 +111,8 @@ export function PullRequestFilterSearchScreen({
         ? [selectedTeamKey]
         : []
       : kind === "labels"
-        ? (controls.filters.labels?.flat() ?? [])
-        : selectedPullRequestAuthors(controls.filters).map(pullRequestAuthorKey);
+        ? selectedLabels
+        : selectedPullRequestAuthors(menuFilters).map(pullRequestAuthorKey);
   const rows = pullRequestFilterChoices({
     selected,
     suggestions,
@@ -113,40 +126,30 @@ export function PullRequestFilterSearchScreen({
           ),
     query,
   });
-  const colors = {
-    ...pullRequestLabelColors(hosted.values.flatMap((options) => options.labels)),
-    ...labelColors,
-  };
+  const hostedColors = pullRequestLabelColors(hosted.values.flatMap((options) => options.labels));
+  // A label picked from an earlier search keeps its dot once the host answers a new query without it.
+  const [seenColors, setSeenColors] = useState(hostedColors);
+  if (Object.entries(hostedColors).some(([name, color]) => seenColors[name] !== color)) {
+    setSeenColors((previous) => ({ ...previous, ...hostedColors }));
+  }
+  const colors = { ...seenColors, ...labelColors };
   const isSelected = (value: string) =>
     selected.some((held) => held.toLowerCase() === value.toLowerCase());
   const choose = (value: string) => {
-    if (kind === "teams") {
-      const team = teams.get(value);
-      if (team === undefined) return;
-      listControls.setControls(environmentId, (current) => ({
-        ...current,
-        filters: {
-          ...current.filters,
-          authorTeam:
-            current.filters.authorTeam && pullRequestTeamKey(current.filters.authorTeam) === value
-              ? undefined
-              : team,
-        },
-      }));
-      navigation.goBack();
+    if (kind !== "labels") {
+      const team = kind === "teams" ? teams.get(value) : undefined;
+      if (kind === "teams" && team === undefined) return;
+      const next = team
+        ? { ...menuFilters, authorTeam: selectedTeamKey === value ? undefined : team }
+        : togglePullRequestAuthor(menuFilters, value);
+      const update = applyPullRequestFilterChange(typedQuery, controls.filters, next);
+      listControls.setControls(environmentId, { ...controls, filters: update.filters });
+      if (update.query !== typedQuery)
+        workspace?.dispatch({ type: "query", tab: "pullRequests", query: update.query });
+      if (kind === "teams") navigation.goBack();
       return;
     }
-    if (kind === "authors") {
-      listControls.setControls(environmentId, (current) => ({
-        ...current,
-        filters: togglePullRequestAuthor(current.filters, value),
-      }));
-      return;
-    }
-    const selectedLabels = controls.filters.labels?.flat() ?? [];
-    const labels = isSelected(value)
-      ? selectedLabels.filter((label) => label.toLowerCase() !== value.toLowerCase())
-      : [...selectedLabels, value].slice(0, 10);
+    const labels = toggledPullRequestLabels(selectedLabels, value);
     listControls.setControls(environmentId, {
       ...controls,
       filters: {
@@ -158,34 +161,34 @@ export function PullRequestFilterSearchScreen({
   const copy =
     kind === "teams"
       ? {
-          title: gt("Filter by GitHub team"),
-          placeholder: gt("Search GitHub teams"),
-          close: gt("Close team filter"),
-          clear: gt("Clear team search"),
-          emptyTitle: gt("No matching GitHub teams"),
-          emptyDetail: gt("Search teams in the GitHub organizations this list covers."),
+          title: gt`Filter by GitHub team`,
+          placeholder: gt`Search GitHub teams`,
+          close: gt`Close team filter`,
+          clear: gt`Clear team search`,
+          emptyTitle: gt`No matching GitHub teams`,
+          emptyDetail: gt`Search teams in the GitHub organizations this list covers.`,
         }
       : kind === "authors"
         ? {
-            title: gt("Filter by author"),
-            placeholder: gt("Search authors"),
-            close: gt("Close author filter"),
-            clear: gt("Clear author search"),
-            emptyTitle: gt("No matching authors"),
-            emptyDetail: gt("Search people by name or handle on the repositories' hosts."),
+            title: gt`Filter by author`,
+            placeholder: gt`Search authors`,
+            close: gt`Close author filter`,
+            clear: gt`Clear author search`,
+            emptyTitle: gt`No matching authors`,
+            emptyDetail: gt`Search people by name or handle on the repositories' hosts.`,
           }
         : {
-            title: gt("Filter by label"),
-            placeholder: gt("Search labels"),
-            close: gt("Close label filter"),
-            clear: gt("Clear label search"),
-            emptyTitle: gt("No matching labels"),
-            emptyDetail: gt("Search the labels of the repositories this list covers."),
+            title: gt`Filter by label`,
+            placeholder: gt`Search labels`,
+            close: gt`Close label filter`,
+            clear: gt`Clear label search`,
+            emptyTitle: gt`No matching labels`,
+            emptyDetail: gt`Search the labels of the repositories this list covers.`,
           };
   const failure = (
     <EmptyState
-      title={gt("Couldn't search the host")}
-      detail={gt("The host didn't answer. Try again in a moment.")}
+      title={gt`Couldn't search the host`}
+      detail={gt`The host didn't answer. Try again in a moment.`}
       variant="plain"
     />
   );
@@ -222,7 +225,7 @@ export function PullRequestFilterSearchScreen({
                   team
                     ? pullRequestTeamLabel(team)
                     : item === "me" && kind === "authors"
-                      ? gt("Me")
+                      ? gt`Me`
                       : item
                 }
                 subtitle={team?.host}
@@ -237,16 +240,20 @@ export function PullRequestFilterSearchScreen({
                 isLast={index === rows.length - 1}
                 leading={
                   kind === "labels" ? (
-                    <PullRequestLabelDot color={colors[item.toLowerCase()] ?? null} />
+                    <PullRequestLabelDot
+                      color={
+                        Object.hasOwn(colors, item.toLowerCase())
+                          ? (colors[item.toLowerCase()] ?? null)
+                          : null
+                      }
+                    />
                   ) : undefined
                 }
                 onPress={() => choose(item)}
               />
             );
           }}
-          ListFooterComponent={
-            kind === "teams" && rows.length > 0 && hosted.failed && settled ? failure : undefined
-          }
+          ListFooterComponent={rows.length > 0 && hosted.failed && settled ? failure : undefined}
           ListEmptyComponent={
             hosted.waiting || !settled ? (
               <AppActivityIndicator className="my-8" />

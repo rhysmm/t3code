@@ -65,18 +65,18 @@ export function ReviewCheckoutPicker(props: {
   };
 
   return (
-    <Sheet title={gt("Switch checkout")} onClose={props.onClose}>
+    <Sheet title={gt`Switch checkout`} onClose={props.onClose}>
       <ScrollView contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled">
         <View className="gap-4 p-4">
           <ListSection>
             <ListChoiceRow
-              label={gt("Thread checkout")}
+              label={gt`Thread checkout`}
               description={props.threadCwd ?? undefined}
               selected={props.checkout === null}
               onPress={() => props.onSelectCheckout(null)}
             />
           </ListSection>
-          <ListSection title={gt("Projects")}>
+          <ListSection title={gt`Projects`}>
             {projects.map((entry, index) => (
               <ListChoiceRow
                 key={entry.id}
@@ -98,7 +98,7 @@ export function ReviewCheckoutPicker(props: {
               !props.threadCheckoutPaths.includes(
                 normalizeProjectPathForComparison(projectCheckout),
               ) ? (
-                <ListSection title={gt("Project checkout")}>
+                <ListSection title={gt`Project checkout`}>
                   {checkoutRow({
                     cwd: projectCheckout,
                     projectId: project.id,
@@ -107,26 +107,26 @@ export function ReviewCheckoutPicker(props: {
                 </ListSection>
               ) : null}
               <FormField
-                accessibilityLabel={gt("Filter worktrees by branch")}
+                accessibilityLabel={gt`Filter worktrees by branch`}
                 onChangeText={setBranchSearch}
-                placeholder={gt("Filter worktrees by branch")}
+                placeholder={gt`Filter worktrees by branch`}
                 value={branchSearch}
               />
               <ListSection
-                title={gt("Worktrees")}
+                title={gt`Worktrees`}
                 footer={
                   branches.error ??
                   (branches.isPending
-                    ? gt("Loading branches...")
+                    ? gt`Loading branches...`
                     : worktrees.size === 0
-                      ? gt("No matching worktrees")
+                      ? gt`No matching worktrees`
                       : undefined)
                 }
               >
                 {Array.from(worktrees.values(), checkoutRow)}
                 {branches.data?.nextCursor != null ? (
                   <ListActionRow
-                    label={gt("Load more")}
+                    label={gt`Load more`}
                     loading={branches.isFetchingNextPage}
                     onPress={branches.loadNext}
                   />

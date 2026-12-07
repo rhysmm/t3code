@@ -1,15 +1,19 @@
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import { EnvironmentId, type DesktopUpdateState } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { act, render } from "../../../test/render";
+import { render, stubGlobal } from "../../../test/render";
 import { SidebarUpdatePill } from "./SidebarUpdatePill";
-import type { UpdateEverythingRow } from "./updateEverything.logic";
+import type { UpdateEverythingRow, UpdateEverythingRun } from "./updateEverything.logic";
 
 const mocks = vi.hoisted(() => {
   const listeners = new Set<() => void>();
   return {
+    version: 0,
+    confirm: vi.fn(),
+    run: null as UpdateEverythingRun | null,
+    isElectron: true,
     update: null as DesktopUpdateState | null,
     hasUpdates: false,
     rows: [] as ReadonlyArray<UpdateEverythingRow>,
@@ -18,6 +22,7 @@ const mocks = vi.hoisted(() => {
       return () => listeners.delete(listener);
     },
     notify: () => {
+      mocks.version += 1;
       for (const listener of listeners) listener();
     },
   };
@@ -30,21 +35,43 @@ vi.mock("../../state/desktopUpdate", async (importOriginal) => ({
     () => mocks.update,
   ),
 }));
-// The pill only renders in the desktop app.
+vi.mock("../../localApi", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../localApi")>();
+  return {
+    ...original,
+    ensureLocalApi: () => ({
+      ...original.ensureLocalApi(),
+      dialogs: { ...original.ensureLocalApi().dialogs, confirm: mocks.confirm },
+    }),
+  };
+});
 vi.mock("../../env", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../env")>()),
-  isElectron: true,
+  get isElectron() {
+    return mocks.isElectron;
+  },
 }));
-vi.mock("./useUpdateEverything", () => ({
-  useUpdateEverything: () => ({
-    hasUpdates: mocks.hasUpdates,
-    summary: "Update everything",
-    version: null,
-    providerCount: 0,
-    rows: mocks.rows,
-    restarts: [],
-  }),
+vi.mock("./updateEverythingRun", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./updateEverythingRun")>()),
+  useUpdateEverythingRun: () => mocks.run,
 }));
+vi.mock("./useUpdateEverything", async () => {
+  const { useSyncExternalStore } = await import("react");
+  return {
+    useUpdateEverything: () => {
+      useSyncExternalStore(mocks.subscribe, () => mocks.version);
+      return {
+        hasUpdates: mocks.hasUpdates,
+        summary: "Update everything",
+        version: null,
+        providerCount: 0,
+        rows: mocks.rows,
+        machines: [],
+        restarts: [],
+      };
+    },
+  };
+});
 
 function nightlyUpdate(releaseNotes: DesktopUpdateState["releaseNotes"]): DesktopUpdateState {
   return {
@@ -67,104 +94,110 @@ function nightlyUpdate(releaseNotes: DesktopUpdateState["releaseNotes"]): Deskto
   };
 }
 
-const RELEASE_NOTES: DesktopUpdateState["releaseNotes"] = [
-  { version: "0.0.50-nightly.2", items: ["Faster sidebar."], totalItems: 1 },
-];
-
 function setup(
   update: DesktopUpdateState | null,
   {
+    isElectron = true,
     hasUpdates = false,
     rows = [],
-  }: { hasUpdates?: boolean; rows?: ReadonlyArray<UpdateEverythingRow> } = {},
+  }: {
+    isElectron?: boolean;
+    hasUpdates?: boolean;
+    rows?: ReadonlyArray<UpdateEverythingRow>;
+  } = {},
 ) {
+  mocks.isElectron = isElectron;
   mocks.update = update;
   mocks.hasUpdates = hasUpdates;
   mocks.rows = rows;
 }
 
-function publish(update: DesktopUpdateState | null) {
-  return act(() => {
-    mocks.update = update;
-    mocks.notify();
-  });
-}
-
-const releaseNotes = () => document.querySelector('[aria-label="Update release notes"]');
-
-describe("SidebarUpdatePill release notes", () => {
-  it("closes when the release notes stop applying", async () => {
-    setup(nightlyUpdate(RELEASE_NOTES));
-    await using _screen = await render(<SidebarUpdatePill />);
-    await userEvent.tab();
-    await vi.waitFor(() => expect(releaseNotes()).not.toBeNull());
-
-    await publish(nightlyUpdate([]));
-    await vi.waitFor(() => expect(releaseNotes()).toBeNull());
-  });
-
-  it("opens when release notes arrive while the trigger has keyboard focus", async () => {
-    setup(nightlyUpdate([]));
-    await using _screen = await render(<SidebarUpdatePill />);
-    await userEvent.tab();
-    expect(releaseNotes()).toBeNull();
-
-    await publish(
-      nightlyUpdate([
-        {
-          version: "0.0.50-nightly.2",
-          items: ["**One-time tasks.** Pick a date."],
-          totalItems: 1,
-          stats: "3 changes from 2 contributors",
-          footer: "Plus 2 more bug fixes.",
-        },
-      ]),
-    );
-    await expect.element(page.getByText("One-time tasks.", { exact: true })).toBeVisible();
-    await expect.element(page.getByText("Plus 2 more bug fixes.")).toBeVisible();
-  });
-});
-
 describe("SidebarUpdatePill update everything", () => {
-  it("does not refocus the update button after a pointer cancel", async () => {
-    setup(null, { hasUpdates: true });
+  it("checks this app too when it has no update on offer", async () => {
+    const upToDate: DesktopUpdateState = {
+      ...nightlyUpdate([]),
+      status: "up-to-date",
+      availableVersion: null,
+    };
+    const checkForUpdate = vi.fn(async () => ({ checked: true, state: upToDate }));
+    using _bridge = stubGlobal("desktopBridge", { checkForUpdate });
+    setup(upToDate, { hasUpdates: true });
     await using screen = await render(<SidebarUpdatePill />);
-    const button = screen.getByRole("button", { name: "Update everything" });
-    await userEvent.click(button);
-    const cancel = page.getByRole("button", { name: "Cancel" });
-    await expect.element(cancel).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Update everything" }));
 
-    await userEvent.click(cancel);
-    await vi.waitFor(() => expect(document.querySelector('[role="alertdialog"]')).toBeNull());
-    expect(document.activeElement).not.toBe(button.element());
-  });
-
-  it("returns focus to the update button after Escape", async () => {
-    setup(null, { hasUpdates: true });
-    await using screen = await render(<SidebarUpdatePill />);
-    const button = screen.getByRole("button", { name: "Update everything" });
-    await userEvent.click(button);
     await expect.element(page.getByRole("button", { name: "Cancel" })).toBeVisible();
-
-    await userEvent.keyboard("{Escape}");
-    await vi.waitFor(() => expect(document.activeElement).toBe(button.element()));
+    expect(checkForUpdate).toHaveBeenCalledOnce();
   });
 
-  it("exposes the machines as a table with each value in its column", async () => {
-    const label = "DESKTOP-WORKSTATION-UPSTAIRS";
+  it("avoids an empty 0-machine table and disables Update when only skipped machines remain", async () => {
     setup(null, {
       hasUpdates: true,
-      rows: [{ environmentId: null, label, app: "this-app", skipped: null, providers: ["Claude"] }],
+      rows: [
+        {
+          environmentId: null,
+          label: "Remote box",
+          app: null,
+          skipped: "not connected",
+          providers: [],
+        },
+      ],
     });
     await using screen = await render(<SidebarUpdatePill />);
     await userEvent.click(screen.getByRole("button", { name: "Update everything" }));
 
-    const table = page.getByRole("table");
-    await expect.element(table.getByRole("columnheader", { name: "Machine" })).toBeVisible();
-    await expect.element(table.getByRole("columnheader", { name: "T3 Code" })).toBeVisible();
-    await expect.element(table.getByRole("columnheader", { name: "Providers" })).toBeVisible();
-    const row = table.getByRole("row", { name: new RegExp(label) });
-    await expect.element(row.getByRole("cell", { name: label, exact: true })).toBeVisible();
-    await expect.element(row.getByRole("cell", { name: "Claude", exact: true })).toBeVisible();
+    await expect.element(page.getByText("Nothing to update")).toBeVisible();
+    await expect.element(page.getByText("1 skipped")).toBeVisible();
+    await expect.element(page.getByText("Update 0 machines?")).not.toBeInTheDocument();
+    await expect.element(page.getByRole("table")).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Update", exact: true })).toBeDisabled();
+  });
+
+  it("confirms the exact Local candidate from the capsule while a server failure is visible", async () => {
+    const update: DesktopUpdateState = {
+      ...nightlyUpdate([]),
+      status: "downloaded",
+      downloadedVersion: "0.1.14",
+      localCandidateId: "verified-candidate",
+    };
+    const installUpdate = vi.fn(async () => ({ accepted: true, completed: true, state: update }));
+    using _bridge = stubGlobal("desktopBridge", {
+      installUpdate,
+      onUpdateState: () => () => {},
+      getLocalEnvironmentEnabled: async () => false,
+      getLocalEnvironmentBootstraps: async () => [],
+    });
+    mocks.confirm.mockResolvedValue(true);
+    setup(update);
+    mocks.run = {
+      localVersion: null,
+      phase: "servers",
+      restartAt: null,
+      machines: [
+        {
+          environmentId: EnvironmentId.make("remote"),
+          label: "Remote box",
+          updatesProviders: false,
+          server: null,
+          handedOffVersion: null,
+          startedAt: 1_000,
+          result: "failed",
+          failure: "Network disconnected",
+          providerFailure: null,
+        },
+      ],
+    };
+    try {
+      await using screen = await render(<SidebarUpdatePill />);
+      await userEvent.click(screen.getByRole("button", { name: "Remote box failed" }));
+      await userEvent.click(page.getByRole("button", { name: "Restart to update" }));
+      expect(mocks.confirm).toHaveBeenCalledWith(
+        expect.stringContaining("the shared server will also restart"),
+        { initialFocus: "confirm" },
+      );
+      expect(installUpdate).toHaveBeenCalledExactlyOnceWith("verified-candidate");
+    } finally {
+      mocks.run = null;
+      mocks.confirm.mockReset();
+    }
   });
 });

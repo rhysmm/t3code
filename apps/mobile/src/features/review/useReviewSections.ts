@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
+import {
+  revisionedQuery,
+  workingTreeStatusRevision,
+} from "@t3tools/client-runtime/state/revisionedQuery";
 import { Atom } from "effect/reactivity";
 import { useMemo } from "react";
 import { msg, useMessages } from "gt-react-native";
@@ -16,11 +20,13 @@ import { useCheckpointDiff } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { lastReviewGitSectionsAtom, reviewEnvironment } from "../../state/review";
-import { lastReviewTurnDiffsAtom, reviewTurnDiffText } from "../../state/reviewTurnDiffs";
+import { reviewTurnDiffText } from "@t3tools/client-runtime/state/thread-repositories";
+import { lastReviewTurnDiffsAtom } from "../../state/reviewTurnDiffs";
 import { environmentSession } from "../../state/session";
 import { useSelectedThreadProjection } from "../../state/use-thread-detail";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { useThreadSelection } from "../../state/use-thread-selection";
+import { vcsEnvironment } from "../../state/vcs";
 import {
   buildReviewSectionItems,
   getReadyReviewCheckpoints,
@@ -94,7 +100,22 @@ export function useReviewSections(input: {
       ? reviewEnvironment.diffPreview({ environmentId, input: previewInput })
       : null;
   };
-  const workingTreePreview = useEnvironmentQuery(diffPreviewQuery("working-tree"));
+  const statusCwd = checkoutPreview?.cwd ?? selectedThreadCwd;
+  const gitStatus = useEnvironmentQuery(
+    enabled && environmentId !== undefined && statusCwd !== null
+      ? vcsEnvironment.status({ environmentId, input: { cwd: statusCwd } })
+      : null,
+  );
+  const workingTreeQuery = diffPreviewQuery("working-tree");
+  const statusRevision = workingTreeStatusRevision(gitStatus.data);
+  const workingTreePreview = useEnvironmentQuery(
+    workingTreeQuery &&
+      revisionedQuery(
+        workingTreeQuery,
+        null,
+        statusRevision === undefined ? {} : { detail: statusRevision },
+      ),
+  );
   const branchPreview = useEnvironmentQuery(diffPreviewQuery("branch-range"));
   const lastGitSections = useAtomValue(
     !alternate && environmentId !== undefined && selectedThreadCwd !== null

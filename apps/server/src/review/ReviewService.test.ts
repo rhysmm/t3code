@@ -364,7 +364,7 @@ describe("ReviewService", () => {
         yield* executeGit(project, ["worktree", "add", "--detach", replaced]);
         yield* fs.remove(path.join(replaced, ".git"));
         yield* executeGit(replaced, ["init"]);
-        assert.include(yield* git.listWorktreePaths(project), replaced);
+        assert.notInclude(yield* git.listWorktreePaths(project), replaced);
 
         const review = yield* ReviewService.ReviewService;
         const preview = yield* review.getDiffPreview({

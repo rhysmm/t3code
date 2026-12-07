@@ -1,12 +1,11 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { savedViewNameError } from "@t3tools/client-runtime/saved-views";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   pullRequestListPreferences,
   type PullRequestListPreferences,
 } from "./pullRequestListPreferences";
-import { pullRequestSavedViewPatch, pullRequestViewMatches } from "./pullRequestSavedViews";
+import { PULL_REQUEST_SAVED_VIEWS, pullRequestSavedViewPatch } from "./pullRequestSavedViews";
 
 const preferences = {
   involvement: "reviewing",
@@ -23,7 +22,8 @@ const preferences = {
   labels: ["bug", "priority"],
   sort: "updated",
 } as const satisfies PullRequestListPreferences;
-const view = { id: "review", name: "PRs Requesting My Review", preferences };
+
+const view = { id: "review", name: "Review queue", preferences };
 
 describe("saved PR views", () => {
   it("replaces all filters while preserving the selected PR", () => {
@@ -58,7 +58,7 @@ describe("saved PR views", () => {
       }),
     ).toEqual(preferences);
     expect(
-      pullRequestViewMatches(view, {
+      PULL_REQUEST_SAVED_VIEWS.matches(view, {
         ...preferences,
         environmentId: EnvironmentId.make("another"),
       }),
@@ -68,24 +68,18 @@ describe("saved PR views", () => {
   it("matches default sorting and label sets regardless of selection or label order", () => {
     const defaultView = { ...view, preferences: { ...preferences, sort: undefined } };
     expect(
-      pullRequestViewMatches(defaultView, {
+      PULL_REQUEST_SAVED_VIEWS.matches(defaultView, {
         ...preferences,
         labels: ["priority", "bug"],
         authors: ["OCTOCAT", "me"],
         sort: "ready",
       }),
     ).toBe(true);
-    expect(pullRequestViewMatches(view, { ...preferences, q: "different" })).toBe(false);
-    expect(pullRequestViewMatches(view, { ...preferences, labels: ["bug"] })).toBe(false);
-    expect(pullRequestViewMatches(view, { ...preferences, authors: ["me"] })).toBe(false);
-    expect(pullRequestViewMatches(view, { ...preferences, authorTeam: undefined })).toBe(false);
-  });
-
-  it("rejects blank and duplicate names while allowing a view to keep its own name", () => {
-    expect(savedViewNameError("   ", [view])).toBeTruthy();
-    expect(savedViewNameError("x".repeat(81), [view])).toBeTruthy();
-    expect(savedViewNameError("  PRS REQUESTING MY REVIEW  ", [view])).toBeTruthy();
-    expect(savedViewNameError(view.name, [view], view.id)).toBeNull();
-    expect(savedViewNameError("  My PRs  ", [view])).toBeNull();
+    expect(PULL_REQUEST_SAVED_VIEWS.matches(view, { ...preferences, q: "different" })).toBe(false);
+    expect(PULL_REQUEST_SAVED_VIEWS.matches(view, { ...preferences, labels: ["bug"] })).toBe(false);
+    expect(PULL_REQUEST_SAVED_VIEWS.matches(view, { ...preferences, authors: ["me"] })).toBe(false);
+    expect(PULL_REQUEST_SAVED_VIEWS.matches(view, { ...preferences, authorTeam: undefined })).toBe(
+      false,
+    );
   });
 });

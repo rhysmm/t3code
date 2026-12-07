@@ -30,13 +30,13 @@ interface CheckoutPickerProps {
 export function DiffCheckoutSwitcher(props: CheckoutPickerProps) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
-  const label = props.checkout?.label ?? gt("Thread checkout");
+  const label = props.checkout?.label ?? gt`Thread checkout`;
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger
         render={<Button size="xs" variant="secondary" />}
         className="min-w-0 shrink"
-        aria-label={gt("Switch checkout")}
+        aria-label={gt`Switch checkout`}
         title={label}
       >
         <span className="max-w-40 truncate">{label}</span>
@@ -110,11 +110,11 @@ function DiffCheckoutPicker({
   return (
     <DialogPopup>
       <DialogHeader>
-        <DialogTitle>{gt("Switch checkout")}</DialogTitle>
+        <DialogTitle>{gt`Switch checkout`}</DialogTitle>
       </DialogHeader>
       <div className="space-y-2 px-4 pb-4">
         <CheckoutOption
-          label={gt("Thread checkout")}
+          label={gt`Thread checkout`}
           cwd={threadCwd}
           selected={!checkout}
           onSelect={() => onSelect(undefined)}
@@ -129,7 +129,7 @@ function DiffCheckoutPicker({
             setCursor(undefined);
           }}
         >
-          <SelectTrigger aria-label={gt("Project")}>
+          <SelectTrigger aria-label={gt`Project`}>
             <SelectValue />
           </SelectTrigger>
           <SelectPopup>
@@ -145,8 +145,8 @@ function DiffCheckoutPicker({
         </Select>
         <Input
           type="search"
-          aria-label={gt("Filter worktrees by branch")}
-          placeholder={gt("Filter worktrees by branch")}
+          aria-label={gt`Filter worktrees by branch`}
+          placeholder={gt`Filter worktrees by branch`}
           value={branchQuery}
           maxLength={256}
           onChange={(event) => {
@@ -168,8 +168,8 @@ function DiffCheckoutPicker({
             <p className="p-2 text-sm text-muted-foreground" role="status">
               {branchRefs.error ??
                 (branchRefs.isPending
-                  ? gt("Loading checkouts…")
-                  : gt("No additional checkouts found."))}
+                  ? gt`Loading checkouts…`
+                  : gt`No additional checkouts found.`)}
             </p>
           )}
           {branchRefs.data?.nextCursor != null && (

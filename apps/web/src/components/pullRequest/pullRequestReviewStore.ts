@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
+import { subscribeLocalStorageKey } from "../../hooks/useLocalStorage";
 import { resolveStorage } from "../../lib/storage";
 import { randomUUID } from "../../lib/utils";
 
@@ -47,6 +48,7 @@ export function pullRequestReviewKey(reference: PullRequestRef): string {
 
 interface PullRequestReviewStoreState {
   readonly drafts: Readonly<Record<string, ReadonlyArray<PendingReviewComment>>>;
+  readonly commentBodies: Readonly<Record<string, string>>;
   readonly summaries: Readonly<Record<string, string>>;
   readonly commentEdits: PendingCommentEdits;
   readonly pendingReviews: ReadonlySet<string>;
@@ -69,8 +71,13 @@ interface PullRequestReviewStoreState {
   readonly beginReviewSubmission: (key: string) => boolean;
   readonly finishReviewSubmission: (key: string) => void;
   readonly removeComment: (key: string, commentId: string) => void;
-  readonly removeComments: (key: string, commentIds: ReadonlyArray<string>) => void;
+  readonly removeSubmittedComments: (
+    key: string,
+    submitted: ReadonlyArray<PendingReviewComment>,
+  ) => void;
   readonly clear: (key: string) => void;
+  readonly setCommentBody: (key: string, body: string) => void;
+  readonly clearCommentBody: (key: string, submittedBody: string) => void;
   readonly setSummary: (key: string, body: string) => void;
   readonly clearSummary: (key: string, submittedBody: string) => void;
 }
@@ -81,7 +88,10 @@ const isCommentDraft = Schema.is(PullRequestReviewCommentDraft);
 const isPendingComment = (entry: unknown): entry is PendingReviewComment =>
   isCommentDraft(entry) && typeof (entry as { id?: unknown }).id === "string";
 
-type PersistedReviewDrafts = Pick<PullRequestReviewStoreState, "drafts" | "summaries">;
+type PersistedReviewDrafts = Pick<
+  PullRequestReviewStoreState,
+  "drafts" | "summaries" | "commentBodies" | "commentEdits"
+>;
 
 function restoreReviewDrafts(persisted: unknown): PersistedReviewDrafts {
   const candidate = persisted as Partial<Record<keyof PersistedReviewDrafts, unknown>> | null;
@@ -94,13 +104,28 @@ function restoreReviewDrafts(persisted: unknown): PersistedReviewDrafts {
   for (const [key, body] of Object.entries(candidate?.summaries ?? {})) {
     if (typeof body === "string") summaries[key] = body;
   }
-  return { drafts, summaries };
+  const commentBodies: Record<string, string> = {};
+  for (const [key, body] of Object.entries(candidate?.commentBodies ?? {})) {
+    if (typeof body === "string") commentBodies[key] = body;
+  }
+  const commentEdits: Record<string, Record<string, string>> = {};
+  const storedEdits = candidate?.commentEdits as
+    | Record<string, Record<string, unknown>>
+    | undefined;
+  for (const [key, comments] of Object.entries(drafts)) {
+    for (const comment of comments) {
+      const body = storedEdits?.[key]?.[comment.id];
+      if (typeof body === "string") (commentEdits[key] ??= {})[comment.id] = body;
+    }
+  }
+  return { drafts, summaries, commentBodies, commentEdits };
 }
 
 export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()(
   persist(
     (set, get) => ({
       drafts: {},
+      commentBodies: {},
       summaries: {},
       commentEdits: {},
       pendingReviews: new Set(),
@@ -213,11 +238,13 @@ export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()(
             commentEdits: withoutCommentEdit(state.commentEdits, key, commentId),
           };
         }),
-      removeComments: (key, commentIds) =>
+      removeSubmittedComments: (key, submitted) =>
         set((state) => {
-          const submitted = new Set(commentIds);
+          const submittedBodies = new Map(submitted.map(({ id, body }) => [id, body]));
           const remaining = (state.drafts[key] ?? EMPTY).filter(
-            (entry) => !submitted.has(entry.id),
+            (entry) =>
+              state.commentEdits[key]?.[entry.id] !== undefined ||
+              submittedBodies.get(entry.id) !== entry.body,
           );
           if (remaining.length > 0) return { drafts: { ...state.drafts, [key]: remaining } };
           const { [key]: _removed, ...rest } = state.drafts;
@@ -228,6 +255,18 @@ export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()(
           const { [key]: _draft, ...drafts } = state.drafts;
           const { [key]: _edits, ...commentEdits } = state.commentEdits;
           return { drafts, commentEdits };
+        }),
+      setCommentBody: (key, body) =>
+        set((state) => {
+          const { [key]: _removed, ...rest } = state.commentBodies;
+          return { commentBodies: body.length > 0 ? { ...rest, [key]: body } : rest };
+        }),
+      clearCommentBody: (key, submittedBody) =>
+        set((state) => {
+          // A form opened again while the post was in flight is editable; keep its edits.
+          if (state.commentBodies[key] !== submittedBody) return state;
+          const { [key]: _removed, ...rest } = state.commentBodies;
+          return { commentBodies: rest };
         }),
       setSummary: (key, body) =>
         set((state) => ({ summaries: { ...state.summaries, [key]: body } })),
@@ -244,11 +283,24 @@ export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()(
       storage: createJSONStorage(() =>
         resolveStorage(typeof localStorage !== "undefined" ? localStorage : undefined),
       ),
-      partialize: ({ drafts, summaries }) => ({ drafts, summaries }),
+      partialize: ({ drafts, summaries, commentBodies, commentEdits }) => ({
+        drafts,
+        summaries,
+        commentBodies,
+        commentEdits,
+      }),
       merge: (persisted, current) => ({ ...current, ...restoreReviewDrafts(persisted) }),
     },
   ),
 );
+
+const storageKey = usePullRequestReviewStore.persist?.getOptions().name;
+if (typeof window !== "undefined" && storageKey) {
+  const unsubscribe = subscribeLocalStorageKey(storageKey, () => {
+    void usePullRequestReviewStore.persist?.rehydrate();
+  });
+  import.meta.hot?.dispose(unsubscribe);
+}
 
 export function usePendingReviewComments(
   reference: PullRequestRef,
