@@ -4,7 +4,6 @@ import { ScheduledTaskUpsertInput } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import { afterEach, vi } from "vite-plus/test";
 
@@ -160,89 +159,6 @@ it.effect("runs a one-time schedule once and rejects past times", () =>
         .pipe(Effect.flip);
       expect(past.message).toBe("The run time has passed. Pick a time in the future.");
     }).pipe(Effect.provide(slowLaunchLayer));
-  }).pipe(
-    Effect.provideService(ServerActivation, Effect.never),
-    Effect.provide(SqlitePersistence.layerMemory),
-  ),
-);
-
-/** A next run that only the simulated concurrent write produces. */
-const MOVED = "2030-01-01T00:00:00.000Z";
-
-const catchUpInput = { ...input, commandId: "catch-up-race" };
-
-it.effect("keeps the pending run when another client enables catch-up during a save", () =>
-  Effect.gen(function* () {
-    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
-    // The project check runs between the save's read and write, so it stands in for
-    // a concurrent write in that gap.
-    const writeMidSave = Layer.unwrap(
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        return Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-          namedProjectsRoot: "/projects",
-          isScratchProject: () =>
-            sql`UPDATE scheduled_tasks
-                SET next_run_at = ${MOVED}, schedule_json = json_set(schedule_json, '$.catchUp', json('true'))
-              `.pipe(Effect.as(false), Effect.orDie),
-        });
-      }),
-    );
-    const layer = ScheduledTaskService.layer.pipe(
-      Layer.provide(Layer.merge(dependencies, writeMidSave)),
-    );
-    yield* Effect.gen(function* () {
-      const service = yield* ScheduledTaskService.ScheduledTaskService;
-      const worktree = { type: "worktree", baseRef: "main" };
-      yield* service.upsert(
-        yield* decodeInput({
-          ...catchUpInput,
-          schedule: { type: "fixed_time", timeOfDay: "9:00", catchUp: false },
-          workspaceStrategy: { type: "root" },
-        }),
-      );
-      const renamed = yield* service.upsert(
-        yield* decodeInput({
-          ...catchUpInput,
-          schedule: { type: "fixed_time", timeOfDay: "09:00" },
-          workspaceStrategy: worktree,
-          title: "Renamed",
-        }),
-      );
-      expect(renamed.task.enabled).toBe(true);
-      expect(renamed.task.nextRunAt).toBe(MOVED);
-      expect(renamed.task.schedule).toHaveProperty("catchUp", true);
-    }).pipe(Effect.provide(layer));
-  }).pipe(
-    Effect.provideService(ServerActivation, Effect.never),
-    Effect.provide(SqlitePersistence.layerMemory),
-  ),
-);
-
-it.effect("keeps the next catch-up occurrence after an interrupted run", () =>
-  Effect.gen(function* () {
-    vi.stubEnv("TZ", "UTC");
-    yield* TestClock.setTime(Date.parse("2026-11-01T07:59:00.000Z"));
-    const sql = yield* SqlClient.SqlClient;
-    const created = yield* Effect.gen(function* () {
-      const service = yield* ScheduledTaskService.ScheduledTaskService;
-      return yield* service.upsert(
-        yield* decodeInput({
-          ...catchUpInput,
-          schedule: { type: "fixed_time", timeOfDay: "07:59", catchUp: true },
-        }),
-      );
-    }).pipe(Effect.provide(serviceLayer));
-    yield* sql`UPDATE scheduled_tasks SET last_run_status = 'running', last_run_at = '2026-11-01T07:59:00.000Z'`;
-
-    yield* TestClock.setTime(Date.parse("2026-11-03T08:05:00.000Z"));
-    yield* Effect.gen(function* () {
-      const service = yield* ScheduledTaskService.ScheduledTaskService;
-      const [task] = (yield* service.list()).tasks;
-      expect(task?.id).toBe(created.task.id);
-      expect(task?.lastRunStatus).toBe("failed");
-      expect(task?.nextRunAt).toBe("2026-11-02T07:59:00.000Z");
-    }).pipe(Effect.provide(serviceLayer));
   }).pipe(
     Effect.provideService(ServerActivation, Effect.never),
     Effect.provide(SqlitePersistence.layerMemory),

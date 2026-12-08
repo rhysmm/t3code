@@ -155,6 +155,7 @@ export function useFileDefinitionNavigation(target: {
           target.threadRef,
           answer._tag === "FoundExternal" ? answer.absolutePath : answer.relativePath,
           answer.position.line + 1,
+          "kept",
           answer.position.character,
           answer._tag === "FoundExternal",
         );

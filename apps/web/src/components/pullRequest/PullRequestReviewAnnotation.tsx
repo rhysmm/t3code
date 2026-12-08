@@ -18,7 +18,7 @@ import {
   CircleIcon,
 } from "lucide-react";
 import { T, useGT, plural, part } from "gt-react";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useRef, useState, useSyncExternalStore } from "react";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 
 import { RelativeTime } from "~/components/RelativeTime";
@@ -48,6 +48,28 @@ import {
   type PullRequestCompletionScope,
 } from "./PullRequestMarkdownTextarea";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+interface ConversationDraft {
+  readonly open: boolean;
+  readonly edit: { readonly id: string; readonly text: string } | null;
+}
+const NO_CONVERSATION_DRAFT: ConversationDraft = { open: false, edit: null };
+// The diff viewer remounts a file's conversations when a push re-keys it, so an open reply box and
+// an unsaved comment edit live outside the card. Reply text and its send guard live in the review store.
+const conversationDrafts = new Map<string, ConversationDraft>();
+const conversationDraftListeners = new Set<() => void>();
+const subscribeConversationDrafts = (listener: () => void) => {
+  conversationDraftListeners.add(listener);
+  return () => {
+    conversationDraftListeners.delete(listener);
+  };
+};
+const keepConversationDraft = (key: string, change: Partial<ConversationDraft>) => {
+  const next = { ...(conversationDrafts.get(key) ?? NO_CONVERSATION_DRAFT), ...change };
+  if (!next.open && next.edit === null) conversationDrafts.delete(key);
+  else conversationDrafts.set(key, next);
+  for (const listener of conversationDraftListeners) listener();
+};
 
 const CARD_CLASS =
   "mx-3 my-2 rounded-xl border border-border/70 bg-background p-3 text-sm shadow-sm";
@@ -295,17 +317,23 @@ export function ReviewThreadCard({
 }) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(hidden !== undefined || !thread.isResolved);
-  const [replying, setReplying] = useState(false);
   const replyKey = JSON.stringify([environmentId, pullRequestReviewKey(reference), thread.id]);
   const reply = usePullRequestReviewStore((store) => store.replies[replyKey] ?? "");
   const pendingReply = usePullRequestReviewStore((store) => store.pendingReplies.has(replyKey));
   const replyDisabled = pending || pendingReply;
   const setReply = (text: string) => usePullRequestReviewStore.getState().setReply(replyKey, text);
+  const { open: replying, edit } = useSyncExternalStore(
+    subscribeConversationDrafts,
+    () => conversationDrafts.get(replyKey) ?? NO_CONVERSATION_DRAFT,
+  );
+  const setReplying = (open: boolean) => keepConversationDraft(replyKey, { open });
   const cancelReply = () => {
     usePullRequestReviewStore.getState().clearReply(replyKey);
     setReplying(false);
   };
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const editingId = edit?.id ?? null;
+  const setEdit = (next: { id: string; text: string } | null) =>
+    keepConversationDraft(replyKey, { edit: next });
   const [savingEdit, setSavingEdit] = useState(false);
   const replyRef = useRef<HTMLTextAreaElement>(null);
   const [loadedPage, setLoadedPage] = useState<
@@ -332,7 +360,9 @@ export function ReviewThreadCard({
             }
           : previous,
       );
-      setEditingId(null);
+      // A remounted card may hold a newer draft than the one this save sent.
+      const current = conversationDrafts.get(replyKey)?.edit;
+      if (current?.id === commentId && current.text === body) setEdit(null);
     }
   };
 
@@ -472,14 +502,15 @@ export function ReviewThreadCard({
                 {editingId === comment.id ? (
                   <PullRequestMarkdownEditor
                     className="mt-1"
-                    value={comment.body}
+                    value={edit?.text ?? comment.body}
+                    onDraftChange={(text) => setEdit({ id: comment.id, text })}
                     cwd={workspaceRoot}
                     environmentId={environmentId}
                     completionScope={completionScope}
                     label={gt`Edit comment`}
                     saving={savingEdit}
                     onSave={(body) => void saveEdit(comment.id, body)}
-                    onCancel={() => setEditingId(null)}
+                    onCancel={() => setEdit(null)}
                   />
                 ) : (
                   <div className="mt-1 flex items-start gap-1">
@@ -492,7 +523,7 @@ export function ReviewThreadCard({
                     {canEditComment(comment) ? (
                       <PullRequestEditButton
                         aria-label={gt`Edit comment`}
-                        onClick={() => setEditingId(comment.id)}
+                        onClick={() => setEdit({ id: comment.id, text: comment.body })}
                       />
                     ) : null}
                   </div>

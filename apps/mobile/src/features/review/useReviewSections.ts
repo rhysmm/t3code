@@ -1,11 +1,11 @@
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import {
   revisionedQuery,
   workingTreeStatusRevision,
 } from "@t3tools/client-runtime/state/revisionedQuery";
 import { Atom } from "effect/reactivity";
-import { useMemo } from "react";
+import { useContext, useMemo } from "react";
 import { msg, useMessages } from "gt-react-native";
 
 import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
@@ -88,14 +88,17 @@ export function useReviewSections(input: {
       }
     : undefined;
   const { selectedThreadProject } = useThreadSelection();
-  const diffPreviewQuery = (sourceKind: LiveReviewSectionKind) => {
-    const previewInput = checkoutPreview
+  const atomRegistry = useContext(RegistryContext);
+  const diffPreviewInput = (sourceKind: LiveReviewSectionKind): ReviewDiffPreviewInput | null =>
+    checkoutPreview
       ? checkoutPreview.sourceKind === sourceKind
         ? checkoutPreview
         : null
       : selectedThreadCwd === null
         ? null
         : { cwd: selectedThreadCwd, sourceKind };
+  const diffPreviewQuery = (sourceKind: LiveReviewSectionKind) => {
+    const previewInput = diffPreviewInput(sourceKind);
     return canReadFiles && enabled && environmentId !== undefined && previewInput
       ? reviewEnvironment.diffPreview({ environmentId, input: previewInput })
       : null;
@@ -215,6 +218,17 @@ export function useReviewSections(input: {
     if (selectedSection?.kind === "turn") {
       activeTurnDiff.refresh();
       return;
+    }
+    if (environmentId !== undefined) {
+      const refreshedKinds =
+        selectedSection?.kind === "working-tree" || selectedSection?.kind === "branch-range"
+          ? [selectedSection.kind]
+          : (["working-tree", "branch-range"] as const);
+      for (const sourceKind of refreshedKinds) {
+        const input = diffPreviewInput(sourceKind);
+        if (input)
+          reviewEnvironment.markDiffPreviewUserRefresh(atomRegistry, { environmentId, input });
+      }
     }
     if (selectedGitPreview) {
       selectedGitPreview.refresh();

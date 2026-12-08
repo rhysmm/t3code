@@ -23,7 +23,6 @@ export type ScheduleDraft = {
   /** ISO time for a one-time run. Empty until the user picks the "Once" mode. */
   readonly runAt: string;
   readonly weekdays: ReadonlyArray<number>;
-  readonly catchUp: boolean;
   readonly intervalMinutes: string;
   readonly signature: ScheduledTaskWebhookSignature | null;
   readonly maxDeliveryAgeMinutes: string;
@@ -40,7 +39,6 @@ export const DEFAULT_SCHEDULE: ScheduleDraft = {
   timeOfDay: "09:00",
   runAt: "",
   weekdays: [1, 2, 3, 4, 5],
-  catchUp: false,
   intervalMinutes: "15",
   signature: null,
   maxDeliveryAgeMinutes: "",
@@ -57,7 +55,6 @@ export function scheduleDraftForTask(task: Pick<ScheduledTask, "schedule">): Sch
       return {
         ...DEFAULT_SCHEDULE,
         timeOfDay: task.schedule.timeOfDay,
-        catchUp: task.schedule.catchUp === true,
         weekdays: task.schedule.weekdays?.length
           ? [...new Set(task.schedule.weekdays)].sort((a, b) => a - b)
           : [0, 1, 2, 3, 4, 5, 6],
@@ -96,10 +93,7 @@ export function parseIntervalMinutes(value: string): number {
 }
 
 /** The schedule to save, or null when the draft is not a valid schedule. */
-export function scheduleFromDraft(
-  draft: ScheduleDraft,
-  offersCatchUp = false,
-): ScheduledTaskUpsertSchedule | null {
+export function scheduleFromDraft(draft: ScheduleDraft): ScheduledTaskUpsertSchedule | null {
   if (draft.mode === "webhook") {
     const maxDeliveryAgeMinutes = parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes);
     if (maxDeliveryAgeMinutes === undefined) return null;
@@ -166,7 +160,6 @@ export function scheduleFromDraft(
     type: "fixed_time",
     timeOfDay: draft.timeOfDay,
     ...(weekdays.length === 7 ? {} : { weekdays }),
-    ...(offersCatchUp ? { catchUp: draft.catchUp } : {}),
   };
 }
 

@@ -5,6 +5,7 @@ import {
   withFileDiffFold,
   withPullRequestDiffFold,
   type FileDiffFoldChoices,
+  type PullRequestDiffFolds,
 } from "@t3tools/client-runtime/pull-request-diff-fold";
 import {
   parsePullRequestAnchor,
@@ -57,7 +58,6 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
-  useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
@@ -156,7 +156,6 @@ import { CUT_LINES_CSS, markCutLineNotes } from "./cutLineNotes";
 import {
   pullRequestCodeDisplayOptions,
   pullRequestCodeViewKey,
-  pullRequestCodeViewOptions,
   type PullRequestCodeDisplayOptions,
 } from "./pullRequestCodeViewState";
 import {
@@ -468,6 +467,18 @@ function isRemovedLine(fileDiff: FileDiffMetadata, oldLine: number): boolean {
   });
 }
 
+function newestCommitsFirst({ commits, provider }: PullRequestDetailView) {
+  // GitHub already lists a PR's commits oldest first, even ones that share a timestamp.
+  if (provider === "github") return commits.toReversed();
+  // GitLab preserves UTC offsets, so compare instants.
+  return commits.toSorted(
+    (left, right) => Date.parse(right.committedDate) - Date.parse(left.committedDate),
+  );
+}
+
+// Session-only: switching threads unmounts the panel, and the Code tab comes back as it was left.
+const foldsByScopeKey = new Map<string, PullRequestDiffFolds>();
+
 function PullRequestCodeTab({
   scrollerRef,
   viewKey: panelViewKey,
@@ -533,19 +544,6 @@ function PullRequestCodeTab({
   const commit = selectedCommit?.oid ?? null;
   const scopeKey = JSON.stringify([environmentId, referenceKey, commit]);
   const viewKey = panelViewKey ?? pullRequestCodeViewKey(environmentId, reference, null);
-  const viewScopeKey = JSON.stringify([viewKey, commit]);
-  const savedOptions = pullRequestCodeViewOptions.get(viewScopeKey);
-  const [folds, setFolds] = useState(() => savedOptions?.folds ?? EMPTY_PULL_REQUEST_DIFF_FOLDS);
-  const foldGroup = (path: string) => {
-    const group = isTestChangedFile(path) ? folds.test : folds.source;
-    return group.override === null && settings.diffFilesCollapsed
-      ? { ...group, override: "folded" as const }
-      : group;
-  };
-  const setFoldChoices = (
-    path: string,
-    update: (choices: FileDiffFoldChoices) => FileDiffFoldChoices,
-  ) => setFolds((current) => withPullRequestDiffFold(current, isTestChangedFile(path), update));
   const [lastViewedFileKey, setLastViewedFileKey] = useState<string | null>(null);
   const [visibleCommitCount, setVisibleCommitCount] = useState(COMMIT_PAGE_SIZE);
   const diffLayout = settings.diffLayout;
@@ -592,14 +590,35 @@ function PullRequestCodeTab({
     readonly slices: ReadonlyArray<DiffSlice>;
   }>({ key: "", cursor: null, slices: NO_SLICES });
 
-  const [stateScopeKey, setStateScopeKey] = useState(viewScopeKey);
-  if (stateScopeKey !== viewScopeKey) {
-    setStateScopeKey(viewScopeKey);
+  // The panel keeps this mounted across pull requests, so an open composer would otherwise
+  // survive the switch and attach its comment to whichever one is on screen when it is sent.
+  const [stateScopeKey, setStateScopeKey] = useState(scopeKey);
+  const [folds, setFoldsState] = useState(
+    () => foldsByScopeKey.get(scopeKey) ?? EMPTY_PULL_REQUEST_DIFF_FOLDS,
+  );
+  const setFolds = (update: (current: PullRequestDiffFolds) => PullRequestDiffFolds) =>
+    setFoldsState((current) => {
+      const next = update(current);
+      foldsByScopeKey.set(scopeKey, next);
+      return next;
+    });
+  const foldGroup = (path: string) => {
+    const group = isTestChangedFile(path) ? folds.test : folds.source;
+    return group.override === null && settings.diffFilesCollapsed
+      ? { ...group, override: "folded" as const }
+      : group;
+  };
+  const setFoldChoices = (
+    path: string,
+    update: (choices: FileDiffFoldChoices) => FileDiffFoldChoices,
+  ) => setFolds((current) => withPullRequestDiffFold(current, isTestChangedFile(path), update));
+  if (stateScopeKey !== scopeKey) {
+    setStateScopeKey(scopeKey);
     setLastViewedFileKey(null);
     setFreshDraft(null);
     setDraftToReveal(null);
     setSelectedLines(null);
-    setFolds(savedOptions?.folds ?? EMPTY_PULL_REQUEST_DIFF_FOLDS);
+    setFoldsState(foldsByScopeKey.get(scopeKey) ?? EMPTY_PULL_REQUEST_DIFF_FOLDS);
     setVisibleCommitCount(COMMIT_PAGE_SIZE);
     setOrphansOpen(false);
     setSliceState({ key: scopeKey, cursor: null, slices: NO_SLICES });
@@ -711,11 +730,7 @@ function PullRequestCodeTab({
     /** The fold key each loaded file was last shown under. */
     readonly shownKeys: ReadonlyMap<string, string>;
   }>({ scope: "", paths: NO_PATHS, shownKeys: new Map() });
-  const withheldPaths = withheldLoads.scope === viewScopeKey ? withheldLoads.paths : NO_PATHS;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- saves the options that determine diff height when returning to the same scroll offset
-  useLayoutEffect(() => {
-    pullRequestCodeViewOptions.set(viewScopeKey, { folds });
-  }, [viewScopeKey, folds]);
+  const withheldPaths = withheldLoads.scope === scopeKey ? withheldLoads.paths : NO_PATHS;
   const withheldInput = { ...reference, ...(commit === null ? {} : { commit }) };
   const atomRegistry = useContext(RegistryContext);
   const withheldFileDiff = (path: string) =>
@@ -824,7 +839,7 @@ function PullRequestCodeTab({
     const key = buildFileDiffFoldKey(file);
     return withheldLoads.shownKeys.get(path) === key ? [] : [[path, key] as const];
   });
-  if (withheldLoads.scope === viewScopeKey && rekeyed.length > 0) {
+  if (withheldLoads.scope === scopeKey && rekeyed.length > 0) {
     setWithheldLoads({
       ...withheldLoads,
       shownKeys: new Map([...withheldLoads.shownKeys, ...rekeyed]),
@@ -849,9 +864,9 @@ function PullRequestCodeTab({
     atomRegistry.refresh(withheldFileDiff(path));
     if (withheldPaths.includes(path)) return;
     setWithheldLoads({
-      scope: viewScopeKey,
+      scope: scopeKey,
       paths: [...withheldPaths, path],
-      shownKeys: withheldLoads.scope === viewScopeKey ? withheldLoads.shownKeys : new Map(),
+      shownKeys: withheldLoads.scope === scopeKey ? withheldLoads.shownKeys : new Map(),
     });
   };
   const linkAnchor = parsePullRequestAnchor(revealUrl);
@@ -1127,8 +1142,8 @@ function PullRequestCodeTab({
     setSliceState((previous) => ({ ...previous, cursor: nextCursor }));
   };
   const codeViewScroll = useCodeViewScrollRestore(
-    viewScopeKey,
-    nextCursor === null && !diffQuery.isPending,
+    scopeKey,
+    loadedSlices.length > 0 && nextCursor === null,
     canLoadNextSlice ? loadNextSlice : null,
     active,
   );
@@ -1196,10 +1211,10 @@ function PullRequestCodeTab({
   };
 
   const toggleAllFiles = () => {
-    codeViewScroll.discard();
     const shownTestKeys = annotatedFiles.flatMap((file) =>
       isTestChangedFile(file.path) ? [file.foldKey] : [],
     );
+    codeViewScroll.discard();
     setFolds((current) =>
       foldAllPullRequestDiffs(
         current,
@@ -1209,10 +1224,7 @@ function PullRequestCodeTab({
     );
   };
 
-  const orderedCommits = // GitLab preserves UTC offsets, so compare instants.
-    detail.commits.toSorted(
-      (left, right) => Date.parse(right.committedDate) - Date.parse(left.committedDate),
-    );
+  const orderedCommits = newestCommitsFirst(detail);
 
   const beginComment = (
     range: SelectedLineRange | null,
@@ -2243,7 +2255,7 @@ function PullRequestCodeTab({
           {/* The viewer must own its scroll element to position virtual rows within it. */}
           <FileViewedToggleContext value={fileViewedToggle}>
             <StyledDiffCodeView<ReviewAnnotationGroup>
-              key={viewScopeKey}
+              key={scopeKey}
               className="@container h-full overflow-auto [scrollbar-gutter:stable]"
               containerRef={(node) => {
                 // Pierre sets tabIndex -1 on this root and forwards no data attributes.
@@ -2283,6 +2295,7 @@ function PullRequestCodeTab({
                 },
               )} #${{ number: detail.number }} files`}
               entries={fileTreeEntries}
+              expansionKey={scopeKey}
               onSelectFile={revealFile}
               footer={
                 nextCursor === null ? null : (

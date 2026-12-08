@@ -10,14 +10,6 @@ import {
 } from "./scheduledTaskForm.ts";
 
 describe("scheduleDraftForTask", () => {
-  it("round-trips catch-up when the server supports it and leaves it out on older servers", () => {
-    const schedule = { type: "fixed_time", timeOfDay: "09:00", catchUp: true } as const;
-    const draft = scheduleDraftForTask({ schedule });
-    expect(scheduleFromDraft(draft, true)).toEqual(schedule);
-    expect(scheduleFromDraft({ ...draft, catchUp: false }, true)).toMatchObject({ catchUp: false });
-    expect(scheduleFromDraft(draft)).not.toHaveProperty("catchUp");
-  });
-
   it("opens legacy sub-minute schedules at the writable minimum", () => {
     const draft = scheduleDraftForTask({ schedule: { type: "interval", everyMs: 30_000 } });
     expect(draft.intervalMinutes).toBe("1");
