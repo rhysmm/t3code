@@ -13889,6 +13889,7 @@
   "8f15be5e1d187898": "Carregando mais arquivos...",
   "7629a52e715e3b44": "Adicionar à revisão",
   "fd84d6dcf86af841": "Adicionar ao agente",
+  "dd27f19ebbf46995": "Comentar agora",
   "408c4ecef68c639d": "Todos os commits",
   "4adc3cf341942f27": [
     [
@@ -15611,6 +15612,8 @@
   "536afa69113b3cdc": "PRs que pedem minha revisão",
   "3c0e3770fb13d6a9": "Os dados da pilha podem estar desatualizados. Não foi possível atualizá-los.",
   "3b020e1cfbe7b7de": "Atualizando a pilha… Mostrando os dados salvos.",
+  "deab881aa3f1875b": "O host recusou o comentário. Seu rascunho continua aqui para tentar novamente.",
+  "7cdf02f3f7d9e0e7": "Comentário publicado",
   "708c65c108a697e9": "Merge solicitado",
   "f41625bd9dbab266": "Marcado como pronto para revisão",
   "86f4e5be2bc437db": "Convertido em rascunho",

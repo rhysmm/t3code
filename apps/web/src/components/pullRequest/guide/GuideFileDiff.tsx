@@ -125,7 +125,7 @@ export function GuideFileDiff({
                 file={file}
                 draft={draft}
                 commenting={commenting}
-                onClose={() => setDraft(null)}
+                onClose={() => setDraft((current) => (current === draft ? null : current))}
               />
             ) : null}
           </div>

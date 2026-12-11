@@ -15004,6 +15004,7 @@
   "8f15be5e1d187898": "Wczytywanie kolejnych plików...",
   "7629a52e715e3b44": "Dodaj do przeglądu",
   "fd84d6dcf86af841": "Dodaj do agenta",
+  "dd27f19ebbf46995": "Skomentuj teraz",
   "408c4ecef68c639d": "Wszystkie commity",
   "4adc3cf341942f27": [
     [
@@ -16906,6 +16907,8 @@
   "536afa69113b3cdc": "Pull requesty oczekujące na mój przegląd",
   "3c0e3770fb13d6a9": "Dane stacku mogą być nieaktualne. Nie udało się ich odświeżyć.",
   "3b020e1cfbe7b7de": "Odświeżanie stacku… Wyświetlam zapisane dane.",
+  "deab881aa3f1875b": "Host odrzucił komentarz. Twoja wersja robocza jest nadal tutaj, aby spróbować ponownie.",
+  "7cdf02f3f7d9e0e7": "Komentarz opublikowany",
   "708c65c108a697e9": "Zażądano scalenia",
   "f41625bd9dbab266": "Oznaczono jako gotowy do przeglądu",
   "86f4e5be2bc437db": "Przekształcono w wersję roboczą",

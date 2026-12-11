@@ -74,6 +74,7 @@ import { useClientSettings, updateClientSettings } from "~/hooks/useSettings";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { areAllDiffFilesCollapsed } from "~/lib/diffCollapse";
 import {
+  canPostLineComment,
   pullRequestFindingKey,
   type PullRequestChatSubject,
   type PullRequestFinding,
@@ -161,11 +162,13 @@ import {
 import {
   nextPendingReviewCommentId,
   pullRequestReviewKey,
+  reviewCommentDraft,
   usePendingReviewComments,
   usePullRequestReviewStore,
   type InlineReviewDraftAnchor,
   type PendingReviewComment,
 } from "./pullRequestReviewStore";
+import { usePostPullRequestComment } from "./usePostPullRequestComment";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -581,6 +584,7 @@ function PullRequestCodeTab({
   const draftAnchor = usePullRequestReviewStore((store) => store.inlineDrafts[scopeKey]?.anchor);
   const [draftToReveal, setDraftToReveal] = useState<InlineReviewDraftAnchor | null>(null);
   const [freshDraft, setFreshDraft] = useState<InlineReviewDraftAnchor | null>(null);
+  const [postingDraft, setPostingDraft] = useState<InlineReviewDraftAnchor | null>(null);
   const [threadPending, setThreadPending] = useState(false);
   const [orphansOpen, setOrphansOpen] = useState(false);
   // Scope slices before reset to prevent using a previous pull request's data or cursor.
@@ -710,6 +714,10 @@ function PullRequestCodeTab({
     reportFailure: false,
   });
   const getDiffFileContents = useAtomCommand(pullRequestEnvironment.diffFileContents);
+  const postComment = usePostPullRequestComment(environmentId, reference);
+  const canSubmitReview = useAtomValue(
+    pullRequestEnvironment.submitReview.permissionAtom(environmentId),
+  );
 
   const viewedFilesStore = detail.capabilities.viewedFiles;
   const filesViewed = usePullRequestFilesViewed({
@@ -780,6 +788,7 @@ function PullRequestCodeTab({
     resolve: hostReview.resolve && detail.viewerPermissions.resolve,
   };
   const canCommentOnLines = review.inlineComment && commit === null;
+  const canPostLineComments = canSubmitReview && canPostLineComment(detail) && commit === null;
   const rangeComments = hostReview.rangeComment === true;
   // Agent context is local, so it does not require host comment permission.
   const canSelectLines =
@@ -1290,6 +1299,18 @@ function PullRequestCodeTab({
     onFinish(comment);
   };
 
+  const postDraft = async (anchor: InlineReviewDraftAnchor, body: string) => {
+    setPostingDraft(anchor);
+    const posted = await postComment(reviewCommentDraft(anchor, body));
+    setPostingDraft((current) => (current === anchor ? null : current));
+    if (!posted) return;
+    // The post can outlive its composer; close it only if it is still the open draft.
+    if (usePullRequestReviewStore.getState().inlineDrafts[scopeKey]?.anchor === anchor) {
+      clearDraft(anchor);
+    }
+    onRefresh();
+  };
+
   // Stable props preserve viewer portals during selection, typing, and review updates.
   const renderCodeViewFooter = () =>
     nextCursor === null ? null : (
@@ -1534,17 +1555,29 @@ function PullRequestCodeTab({
           onFocus={() => setFreshDraft(null)}
           completionScope={canCommentOnLines ? completionScope : null}
           submitLabel={canCommentOnLines ? gt`Add to review` : gt`Add to agent`}
-          {...(canCommentOnLines && onAddToAgentSelection
-            ? {
-                secondaryAction: {
-                  label: gt`Add to agent`,
-                  onAction: (text: string) =>
-                    finishSelection(draftAnchor, text, (comment) =>
-                      onAddToAgentSelection({ comment, request: text }),
-                    ),
-                },
-              }
-            : {})}
+          pending={postingDraft === draftAnchor}
+          secondaryActions={[
+            ...(canPostLineComments
+              ? [
+                  {
+                    label: gt`Comment now`,
+                    requiresReviewedText: true,
+                    onAction: (text: string) => void postDraft(draftAnchor, text),
+                  },
+                ]
+              : []),
+            ...(canCommentOnLines && onAddToAgentSelection
+              ? [
+                  {
+                    label: gt`Add to agent`,
+                    onAction: (text: string) =>
+                      finishSelection(draftAnchor, text, (comment) =>
+                        onAddToAgentSelection({ comment, request: text }),
+                      ),
+                  },
+                ]
+              : []),
+          ]}
           onCancel={() => clearDraft(draftAnchor)}
           onComment={(body) => {
             if (!canCommentOnLines) {
@@ -1559,13 +1592,7 @@ function PullRequestCodeTab({
               return;
             addComment(reviewKey, {
               id: nextPendingReviewCommentId(),
-              path: draftAnchor.path,
-              ...(draftAnchor.oldPath === undefined ? {} : { oldPath: draftAnchor.oldPath }),
-              ...(draftAnchor.startPosition === undefined
-                ? {}
-                : { startPosition: draftAnchor.startPosition }),
-              position: draftAnchor.position,
-              body,
+              ...reviewCommentDraft(draftAnchor, body),
             });
             clearDraft(draftAnchor);
           }}

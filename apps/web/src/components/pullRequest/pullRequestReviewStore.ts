@@ -1,5 +1,9 @@
 import type { SelectedLineRange } from "@pierre/diffs";
-import { type PullRequestRef, PullRequestReviewCommentDraft } from "@t3tools/contracts";
+import {
+  type PullRequestRef,
+  PullRequestReviewCommentDraft,
+  type PullRequestReviewPosition,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -9,6 +13,24 @@ import { resolveStorage } from "../../lib/storage";
 import { randomUUID } from "../../lib/utils";
 
 export type PendingReviewComment = PullRequestReviewCommentDraft & { readonly id: string };
+
+export function reviewCommentDraft(
+  anchor: {
+    readonly path: string;
+    readonly oldPath?: string | null | undefined;
+    readonly position: PullRequestReviewPosition;
+    readonly startPosition?: PullRequestReviewPosition | undefined;
+  },
+  body: string,
+): PullRequestReviewCommentDraft {
+  return {
+    path: anchor.path,
+    ...(anchor.oldPath === null || anchor.oldPath === undefined ? {} : { oldPath: anchor.oldPath }),
+    ...(anchor.startPosition === undefined ? {} : { startPosition: anchor.startPosition }),
+    position: anchor.position,
+    body,
+  };
+}
 
 export interface InlineReviewDraftAnchor extends Omit<PullRequestReviewCommentDraft, "body"> {
   readonly fileIdentity: string;

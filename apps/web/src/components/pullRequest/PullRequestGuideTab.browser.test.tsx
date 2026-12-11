@@ -102,8 +102,10 @@ it("steps with J and K beside a chat, also after a stop button or while the chat
         workspaceRoot="/workspace"
         active
         canComment={false}
+        canPostComments={false}
         rangeComments={false}
         completionScope={null}
+        onCommentPosted={() => {}}
         onAskAboutLines={null}
         onAskAboutStop={null}
         onFinishReview={null}

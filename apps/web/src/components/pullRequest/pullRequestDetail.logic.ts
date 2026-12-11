@@ -1864,3 +1864,12 @@ export function samePullRequestReadExceptStamps(left: unknown, right: unknown): 
     )
   );
 }
+
+export function canPostLineComment(detail: PullRequestDetailView): boolean {
+  return (
+    detail.capabilities.review.inlineComment &&
+    detail.viewerPermissions.comment &&
+    detail.capabilities.review.verdicts.includes("comment") &&
+    detail.viewerPermissions.verdicts.includes("comment")
+  );
+}

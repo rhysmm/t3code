@@ -23,6 +23,8 @@ interface DiffCommentSecondaryAction {
   readonly label: string;
   readonly icon?: ReactNode;
   readonly allowEmpty?: boolean;
+  /** Stays disabled while dictating, so a transcript nobody has read is never sent. */
+  readonly requiresReviewedText?: boolean;
   readonly onAction: (text: string) => void;
 }
 
@@ -42,7 +44,7 @@ interface DiffCommentAnnotationProps {
   submitLabel?: string;
   shortcutHint?: string;
   pending?: boolean;
-  secondaryAction?: DiffCommentSecondaryAction;
+  secondaryActions?: ReadonlyArray<DiffCommentSecondaryAction>;
   focusOnMount?: boolean;
   onFocus?: () => void;
   /** Set only for pull request comments, where `@` completes the repository's users. */
@@ -64,7 +66,7 @@ export function DiffCommentAnnotation({
   submitLabel,
   shortcutHint,
   pending = false,
-  secondaryAction,
+  secondaryActions = [],
   focusOnMount = true,
   onFocus,
   completionScope = null,
@@ -149,13 +151,13 @@ export function DiffCommentAnnotation({
         event.preventDefault();
         event.stopPropagation();
         if (speech && speech.state.phase !== "idle") speech.cancel();
-        else onCancel();
+        else if (!pending) onCancel();
       }}
     >
       <PullRequestMarkdownTextarea
         ref={textareaRef}
         completionScope={completionScope}
-        readOnly={speech?.freezesEditor}
+        readOnly={pending || speech?.freezesEditor}
         autoFocus={focusOnMount}
         size="sm"
         value={displayedText}
@@ -185,24 +187,26 @@ export function DiffCommentAnnotation({
           {shortcutHint ?? gt`${{ shortcut }} to send`}
         </span>
         {speech ? <TextFieldSpeechControls speech={speech} disabled={pending} /> : null}
-        <Button variant="ghost-muted" size="xs" onClick={onCancel}>
+        <Button variant="ghost-muted" size="xs" disabled={pending} onClick={onCancel}>
           <T>Cancel</T>
         </Button>
-        {secondaryAction ? (
+        {secondaryActions.map((action) => (
           <Button
+            key={action.label}
             size="xs"
             variant="outline"
             disabled={
               speech?.preparing ||
               pending ||
-              (!speech?.blocksSubmission && !secondaryAction.allowEmpty && !trimmedText)
+              (action.requiresReviewedText && speech?.blocksSubmission) ||
+              (!speech?.blocksSubmission && !action.allowEmpty && !trimmedText)
             }
-            onClick={() => submit(speech, secondaryAction.onAction, secondaryAction.allowEmpty)}
+            onClick={() => submit(speech, action.onAction, action.allowEmpty)}
           >
-            {secondaryAction.icon}
-            {secondaryAction.label}
+            {action.icon}
+            {action.label}
           </Button>
-        ) : null}
+        ))}
         <Button
           size="xs"
           disabled={speech?.preparing || pending || (!speech?.blocksSubmission && !trimmedText)}

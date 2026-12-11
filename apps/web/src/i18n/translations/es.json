@@ -13851,6 +13851,7 @@
   "8f15be5e1d187898": "Cargando más archivos...",
   "7629a52e715e3b44": "Añadir a la revisión",
   "fd84d6dcf86af841": "Añadir al agente",
+  "dd27f19ebbf46995": "Comentar ahora",
   "408c4ecef68c639d": "Todos los commits",
   "4adc3cf341942f27": [
     [
@@ -15571,6 +15572,8 @@
   "536afa69113b3cdc": "PR que solicitan mi revisión",
   "3c0e3770fb13d6a9": "Puede que los datos de la pila estén desactualizados. No pudimos actualizarlos.",
   "3b020e1cfbe7b7de": "Actualizando la pila… Se muestran los datos guardados.",
+  "deab881aa3f1875b": "El host rechazó el comentario. Tu borrador sigue aquí para volver a intentarlo.",
+  "7cdf02f3f7d9e0e7": "Comentario publicado",
   "708c65c108a697e9": "Fusión solicitada",
   "f41625bd9dbab266": "Marcada como lista para revisión",
   "86f4e5be2bc437db": "Convertida en borrador",

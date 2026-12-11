@@ -19,6 +19,7 @@ import {
   usePullRequestReviewStore,
 } from "./pullRequestReviewStore";
 import type { PullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
+import { usePostPullRequestComment } from "./usePostPullRequestComment";
 
 export function PullRequestGuideTab({
   environmentId,
@@ -27,8 +28,10 @@ export function PullRequestGuideTab({
   workspaceRoot,
   active,
   canComment,
+  canPostComments,
   rangeComments,
   completionScope,
+  onCommentPosted,
   onAskAboutLines,
   onAskAboutStop,
   onFinishReview,
@@ -41,8 +44,11 @@ export function PullRequestGuideTab({
   workspaceRoot: string;
   active: boolean;
   canComment: boolean;
+  /** The viewer may post a line comment to the host at once, as a "comment" review. */
+  canPostComments: boolean;
   rangeComments: boolean;
   completionScope: PullRequestCompletionScope | null;
+  onCommentPosted: () => void;
   onAskAboutLines: ((comment: ReviewCommentContext, request: string) => void) | null;
   onAskAboutStop:
     | ((stop: PullRequestReviewGuideStop, index: number, question: string) => void)
@@ -61,6 +67,7 @@ export function PullRequestGuideTab({
   const reviewKey = pullRequestReviewKey(reference);
   const pending = usePendingReviewComments(reference);
   const addComment = usePullRequestReviewStore((store) => store.addComment);
+  const postComment = usePostPullRequestComment(environmentId, reference);
   const commenting: ExcerptCommenting | null =
     !canComment && onAskAboutLines === null
       ? null
@@ -70,15 +77,15 @@ export function PullRequestGuideTab({
           rangeComments,
           completionScope,
           pending,
-          onComment: ({ path, oldPath, position, startPosition, body }) =>
-            addComment(reviewKey, {
-              id: nextPendingReviewCommentId(),
-              path,
-              ...(oldPath === null ? {} : { oldPath }),
-              ...(startPosition === undefined ? {} : { startPosition }),
-              position,
-              body,
-            }),
+          onComment: (comment) =>
+            addComment(reviewKey, { id: nextPendingReviewCommentId(), ...comment }),
+          onPost: canPostComments
+            ? async (comment) => {
+                const posted = await postComment(comment);
+                if (posted) onCommentPosted();
+                return posted;
+              }
+            : null,
           onAskAgent: onAskAboutLines,
         };
   const guide = data?.guide ?? null;

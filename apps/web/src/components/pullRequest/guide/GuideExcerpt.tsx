@@ -5,10 +5,14 @@ import type {
   SelectedLineRange,
 } from "@pierre/diffs";
 import { FileDiff } from "@pierre/diffs/react";
-import type { PullRequestReviewGuideExcerpt, PullRequestReviewPosition } from "@t3tools/contracts";
+import type {
+  PullRequestReviewCommentDraft,
+  PullRequestReviewGuideExcerpt,
+  PullRequestReviewPosition,
+} from "@t3tools/contracts";
 import { ArrowUpRightIcon } from "lucide-react";
 import { T, useGT, Var, plural, part } from "gt-react";
-import { useState } from "react";
+import { useState, type Dispatch, type SetStateAction } from "react";
 
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import {
@@ -32,7 +36,7 @@ import {
   PendingReviewCommentCard,
   toViewerSide,
 } from "../PullRequestReviewAnnotation";
-import type { PendingReviewComment } from "../pullRequestReviewStore";
+import { reviewCommentDraft, type PendingReviewComment } from "../pullRequestReviewStore";
 import { excerptRows, fileDiffRows, rowsToPatch } from "@t3tools/client-runtime/review-guide-tour";
 import type { PullRequestCompletionScope } from "../PullRequestMarkdownTextarea";
 import { excerptLoader } from "./GuideExcerpt.logic";
@@ -57,13 +61,9 @@ export interface ExcerptCommenting {
   readonly rangeComments: boolean;
   readonly completionScope: PullRequestCompletionScope | null;
   readonly pending: ReadonlyArray<PendingReviewComment>;
-  readonly onComment: (comment: {
-    readonly path: string;
-    readonly oldPath: string | null;
-    readonly position: PullRequestReviewPosition;
-    readonly startPosition?: PullRequestReviewPosition | undefined;
-    readonly body: string;
-  }) => void;
+  readonly onComment: (comment: PullRequestReviewCommentDraft) => void;
+  /** Posts the comment to the host now; null when the viewer cannot submit a comment review. */
+  readonly onPost: ((comment: PullRequestReviewCommentDraft) => Promise<boolean>) | null;
   readonly onAskAgent: ((comment: ReviewCommentContext, request: string) => void) | null;
 }
 
@@ -179,7 +179,7 @@ function ExcerptDiff({
   file: FileDiffMetadata;
   slice: ExcerptSlice;
   draft: CommentDraft | null;
-  setDraft: (draft: CommentDraft | null) => void;
+  setDraft: Dispatch<SetStateAction<CommentDraft | null>>;
   loadDiffFiles: FileDiffContentsLoader;
   notes: ReadonlyArray<ExcerptNoteMarker>;
   commenting: ExcerptCommenting | null;
@@ -294,7 +294,7 @@ function ExcerptDiff({
                 file={file}
                 draft={draft}
                 commenting={commenting}
-                onClose={() => setDraft(null)}
+                onClose={() => setDraft((current) => (current === draft ? null : current))}
               />
             ) : null}
           </div>
@@ -362,7 +362,18 @@ export function GuideCommentDraft({
   onClose: () => void;
 }) {
   const gt = useGT();
+  const [posting, setPosting] = useState(false);
   const onAskAgent = commenting.onAskAgent;
+  const onPost = commenting.onPost;
+  const commentFrom = (body: string) =>
+    reviewCommentDraft({ path, oldPath: previousPathOf(file, path), ...draft }, body);
+  const post = async (body: string) => {
+    if (onPost === null) return;
+    setPosting(true);
+    const posted = await onPost(commentFrom(body));
+    setPosting(false);
+    if (posted) onClose();
+  };
   const askAgent = (request: string) => {
     if (onAskAgent === null) return;
     const comment = buildDiffReviewComment({
@@ -388,27 +399,28 @@ export function GuideCommentDraft({
         commenting.canComment ? gt`Add a comment…` : gt`Ask the agent about these lines…`
       }
       submitLabel={commenting.canComment ? gt`Add to review` : gt`Ask agent`}
-      {...(commenting.canComment && onAskAgent !== null
-        ? {
-            secondaryAction: {
-              label: gt`Ask agent`,
-              onAction: (text: string) => askAgent(text),
-            },
-          }
-        : {})}
+      pending={posting}
+      secondaryActions={[
+        ...(onPost !== null
+          ? [
+              {
+                label: gt`Comment now`,
+                requiresReviewedText: true,
+                onAction: (text: string) => void post(text),
+              },
+            ]
+          : []),
+        ...(commenting.canComment && onAskAgent !== null
+          ? [{ label: gt`Ask agent`, onAction: (text: string) => askAgent(text) }]
+          : []),
+      ]}
       onCancel={onClose}
       onComment={(body) => {
         if (!commenting.canComment) {
           askAgent(body);
           return;
         }
-        commenting.onComment({
-          path,
-          oldPath: previousPathOf(file, path),
-          position: draft.position,
-          startPosition: draft.startPosition,
-          body,
-        });
+        commenting.onComment(commentFrom(body));
         onClose();
       }}
     />

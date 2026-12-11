@@ -13791,6 +13791,7 @@
   "8f15be5e1d187898": "Läser in fler filer...",
   "7629a52e715e3b44": "Lägg till i granskning",
   "fd84d6dcf86af841": "Lägg till för agent",
+  "dd27f19ebbf46995": "Kommentera nu",
   "408c4ecef68c639d": "Alla commits",
   "4adc3cf341942f27": [
     [
@@ -15507,6 +15508,8 @@
   "536afa69113b3cdc": "PR:er som väntar på min granskning",
   "3c0e3770fb13d6a9": "Stackdata kan vara inaktuella. Vi kunde inte uppdatera dem.",
   "3b020e1cfbe7b7de": "Uppdaterar stacken… Visar sparade data.",
+  "deab881aa3f1875b": "Värden nekade kommentaren. Ditt utkast finns kvar så att du kan försöka igen.",
+  "7cdf02f3f7d9e0e7": "Kommentaren publicerades",
   "708c65c108a697e9": "Merge begärd",
   "f41625bd9dbab266": "Markerad som redo för granskning",
   "86f4e5be2bc437db": "Konverterad till utkast",

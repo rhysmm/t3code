@@ -163,6 +163,7 @@ import {
   canDeletePullRequestBranch,
   isPullRequestConflicting,
   resolveBaseFreshness,
+  canPostLineComment,
   resolvePullRequestMergeMethod,
   pullRequestTabUsesActivity,
   type PullRequestChatSubject,
@@ -949,6 +950,9 @@ export function PullRequestDetailPanel({
   const postComment = useAtomCommand(pullRequestEnvironment.comment, {
     reportFailure: false,
   });
+  const canSubmitReview = useAtomValue(
+    pullRequestEnvironment.submitReview.permissionAtom(environmentId),
+  );
   const [pendingAction, setPendingAction] = useState<PullRequestAction | null>(null);
   const actionPending = pendingAction !== null;
   const newThread = useNewThreadHandler();
@@ -2396,8 +2400,10 @@ export function PullRequestDetailPanel({
                   canComment={
                     detail.capabilities.review.inlineComment && detail.viewerPermissions.comment
                   }
+                  canPostComments={canSubmitReview && canPostLineComment(detail)}
                   rangeComments={detail.capabilities.review.rangeComment === true}
                   completionScope={pullRequestCompletionScope(detail, environmentId, reference)}
+                  onCommentPosted={refreshDetail}
                   onAskAboutLines={(comment, request) =>
                     addSelectionToAgent({ comment, request }, { keepGuide: true })
                   }
