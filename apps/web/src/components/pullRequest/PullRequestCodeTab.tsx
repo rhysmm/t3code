@@ -168,6 +168,7 @@ import {
   type InlineReviewDraftAnchor,
   type PendingReviewComment,
 } from "./pullRequestReviewStore";
+import { usePullRequestThreadReply } from "./PullRequestThreadReply";
 import { usePostPullRequestComment } from "./usePostPullRequestComment";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
@@ -701,9 +702,7 @@ function PullRequestCodeTab({
   const reviewKey = referenceKey;
   const pendingComments = usePendingReviewComments(reference);
   const addComment = usePullRequestReviewStore((store) => store.addComment);
-  const replyToThread = useAtomCommand(pullRequestEnvironment.replyToThread, {
-    reportFailure: false,
-  });
+  const replyToThread = usePullRequestThreadReply(environmentId, reference, detail, onRefresh);
   const setThreadResolution = useAtomCommand(pullRequestEnvironment.setThreadResolution, {
     reportFailure: false,
   });
@@ -784,7 +783,6 @@ function PullRequestCodeTab({
   const hostReview = detail.capabilities.review;
   const review = {
     inlineComment: hostReview.inlineComment && detail.viewerPermissions.comment,
-    reply: hostReview.reply && detail.viewerPermissions.comment,
     resolve: hostReview.resolve && detail.viewerPermissions.resolve,
   };
   const canCommentOnLines = review.inlineComment && commit === null;
@@ -1446,7 +1444,6 @@ function PullRequestCodeTab({
       key={`${reference.projectId}#${reference.number}:${thread.id}`}
       thread={thread}
       workspaceRoot={detail.workspaceRoot}
-      canReply={review.reply}
       canResolve={review.resolve && canResolvePullRequestThread(detail, thread)}
       canReact={detail.capabilities.reactions === true}
       environmentId={environmentId}
@@ -1473,13 +1470,15 @@ function PullRequestCodeTab({
         }
         return result.value;
       }}
-      onReply={(body) =>
-        runThreadCommand(m(msg("Reply could not be posted")), () =>
-          replyToThread({
-            environmentId,
-            input: { ...reference, threadId: thread.id, body },
-          }),
-        )
+      onReply={
+        replyToThread &&
+        (async (body) => {
+          if (threadPending) return false;
+          setThreadPending(true);
+          const posted = await replyToThread(thread.id, body);
+          setThreadPending(false);
+          return posted;
+        })
       }
       canEditComment={(comment) =>
         canEditPullRequestComment(detail, {

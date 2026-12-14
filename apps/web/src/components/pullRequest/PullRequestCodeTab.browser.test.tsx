@@ -157,10 +157,16 @@ vi.mock(import("./usePullRequestFilesViewed"), async () => {
 });
 vi.mock(import("~/state/pullRequests"), async (original) => {
   const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  const allowed = Atom.make(true);
   return {
     ...actual,
     pullRequestEnvironment: {
       ...actual.pullRequestEnvironment,
+      replyToThread: {
+        ...actual.pullRequestEnvironment.replyToThread,
+        permissionAtom: () => allowed,
+      },
       diff: (({ input }: { input: { cursor?: string; commit?: string } }) => {
         mocks.diffCommits.push(input.commit);
         if (mocks.paged) return pagedDiffAtom(mocks.shortPages)(input.cursor ?? "first");

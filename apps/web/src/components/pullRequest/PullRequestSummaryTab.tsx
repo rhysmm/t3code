@@ -107,6 +107,7 @@ import {
 } from "./PullRequestMarkdownTextarea";
 import { PullRequestReactionBar } from "./PullRequestReactions";
 import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
+import { PullRequestThreadReply, usePullRequestThreadReply } from "./PullRequestThreadReply";
 import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton";
 import { PullRequestConversationGhost } from "./PullRequestGhosts";
 import { sectionCollapseAnchorScrollTop } from "./pullRequestSummaryScroll.logic";
@@ -805,6 +806,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     if (body !== description) void saveDescription(body);
   };
 
+  const replyToThread = usePullRequestThreadReply(environmentId, reference, detail, onRefresh);
   const completionScope = pullRequestCompletionScope(detail, environmentId, reference);
   const commentEditing: CommentEditing = {
     viewKey,
@@ -930,9 +932,18 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     const comment = item.kind === "comment" ? item.comment : item.root;
     const thread = item.kind === "thread" ? item.thread : undefined;
     const replies =
-      item.kind === "thread" && item.replies.length > 0 ? (
+      item.kind === "thread" && (item.replies.length > 0 || replyToThread) ? (
         <div className="ml-4 space-y-2 border-l-2 border-border/60 pl-3">
           {item.replies.map((reply) => renderCommentCard(reply, undefined, { reply: true }))}
+          {replyToThread ? (
+            <PullRequestThreadReply
+              environmentId={environmentId}
+              reference={reference}
+              threadId={item.thread.id}
+              completionScope={completionScope}
+              onReply={(body) => replyToThread(item.thread.id, body)}
+            />
+          ) : null}
         </div>
       ) : null;
     const moreReplies =

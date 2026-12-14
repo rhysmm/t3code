@@ -30,7 +30,6 @@ it("leaves IME keys in a review reply to the composition", async () => {
     <ReviewThreadCard
       thread={thread}
       workspaceRoot="/workspace"
-      canReply
       canResolve={false}
       canReact={false}
       environmentId={EnvironmentId.make("environment")}

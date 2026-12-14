@@ -18,17 +18,16 @@ import {
   CircleIcon,
 } from "lucide-react";
 import { T, useGT, plural, part } from "gt-react";
-import { type ReactNode, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useState, useSyncExternalStore } from "react";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 
 import { RelativeTime } from "~/components/RelativeTime";
 import { cn } from "~/lib/utils";
-import { SpeechTextField, TextFieldSpeechControls } from "~/speech/useTextFieldSpeech";
 
 import { DiffCommentAnnotation } from "../diffs/DiffCommentAnnotation";
 import { Button } from "../ui/button";
 import { PullRequestEditButton } from "./PullRequestEditButton";
-import { isCommentSubmitShortcut } from "../diffs/commentSubmitShortcut";
+import { PullRequestThreadReply } from "./PullRequestThreadReply";
 import {
   editPullRequestThreadComment,
   mergePullRequestThreadComments,
@@ -43,20 +42,11 @@ import {
   usePullRequestReviewStore,
   type PendingReviewComment,
 } from "./pullRequestReviewStore";
-import {
-  PullRequestMarkdownTextarea,
-  type PullRequestCompletionScope,
-} from "./PullRequestMarkdownTextarea";
+import type { PullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-interface ConversationDraft {
-  readonly open: boolean;
-  readonly edit: { readonly id: string; readonly text: string } | null;
-}
-const NO_CONVERSATION_DRAFT: ConversationDraft = { open: false, edit: null };
-// The diff viewer remounts a file's conversations when a push re-keys it, so an open reply box and
-// an unsaved comment edit live outside the card. Reply text and its send guard live in the review store.
-const conversationDrafts = new Map<string, ConversationDraft>();
+// The diff viewer remounts conversations when a push re-keys a file.
+const conversationDrafts = new Map<string, { id: string; text: string }>();
 const conversationDraftListeners = new Set<() => void>();
 const subscribeConversationDrafts = (listener: () => void) => {
   conversationDraftListeners.add(listener);
@@ -64,40 +54,9 @@ const subscribeConversationDrafts = (listener: () => void) => {
     conversationDraftListeners.delete(listener);
   };
 };
-const keepConversationDraft = (key: string, change: Partial<ConversationDraft>) => {
-  const next = { ...(conversationDrafts.get(key) ?? NO_CONVERSATION_DRAFT), ...change };
-  if (!next.open && next.edit === null) conversationDrafts.delete(key);
-  else conversationDrafts.set(key, next);
-  for (const listener of conversationDraftListeners) listener();
-};
 
 const CARD_CLASS =
   "mx-3 my-2 rounded-xl border border-border/70 bg-background p-3 text-sm shadow-sm";
-
-function submitKeys(input: {
-  readonly value: string;
-  readonly pending: boolean;
-  readonly allowEmpty?: boolean;
-  readonly onSubmit: () => void;
-  readonly onCancel?: (() => void) | undefined;
-}) {
-  return (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    // Unclaimed, an IME Escape would reach the pull requests page and leave it.
-    if (event.nativeEvent.isComposing || event.keyCode === 229) {
-      event.stopPropagation();
-      return;
-    }
-    if (event.key === "Escape" && input.onCancel) {
-      event.preventDefault();
-      event.stopPropagation();
-      input.onCancel();
-    }
-    if (isCommentSubmitShortcut(event, input.value, input.pending, input.allowEmpty)) {
-      event.preventDefault();
-      input.onSubmit();
-    }
-  };
-}
 
 export function toViewerSide(side: PullRequestDiffSide) {
   return side === "left" ? ("deletions" as const) : ("additions" as const);
@@ -270,7 +229,6 @@ export function InlineReviewThreads({
 export function ReviewThreadCard({
   thread,
   workspaceRoot,
-  canReply,
   canResolve,
   canReact,
   environmentId,
@@ -291,7 +249,6 @@ export function ReviewThreadCard({
 }: {
   thread: PullRequestReviewThread;
   workspaceRoot: string;
-  canReply: boolean;
   canResolve: boolean;
   canReact: boolean;
   environmentId: EnvironmentId;
@@ -306,7 +263,7 @@ export function ReviewThreadCard({
    * thread with every comment the reader has loaded, not only the first page.
    */
   onAddToChat?: (thread: PullRequestReviewThread) => void;
-  onReply: (body: string) => Promise<boolean>;
+  onReply: ((body: string) => Promise<boolean>) | null;
   onLoadMore: (cursor: string) => Promise<PullRequestThreadCommentsResult | null>;
   canEditComment: (comment: PullRequestThreadComment) => boolean;
   onEditComment: (commentId: string, body: string) => Promise<boolean>;
@@ -317,25 +274,18 @@ export function ReviewThreadCard({
 }) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(hidden !== undefined || !thread.isResolved);
-  const replyKey = JSON.stringify([environmentId, pullRequestReviewKey(reference), thread.id]);
-  const reply = usePullRequestReviewStore((store) => store.replies[replyKey] ?? "");
-  const pendingReply = usePullRequestReviewStore((store) => store.pendingReplies.has(replyKey));
-  const replyDisabled = pending || pendingReply;
-  const setReply = (text: string) => usePullRequestReviewStore.getState().setReply(replyKey, text);
-  const { open: replying, edit } = useSyncExternalStore(
+  const editKey = JSON.stringify([environmentId, pullRequestReviewKey(reference), thread.id]);
+  const edit = useSyncExternalStore(
     subscribeConversationDrafts,
-    () => conversationDrafts.get(replyKey) ?? NO_CONVERSATION_DRAFT,
+    () => conversationDrafts.get(editKey) ?? null,
   );
-  const setReplying = (open: boolean) => keepConversationDraft(replyKey, { open });
-  const cancelReply = () => {
-    usePullRequestReviewStore.getState().clearReply(replyKey);
-    setReplying(false);
-  };
   const editingId = edit?.id ?? null;
-  const setEdit = (next: { id: string; text: string } | null) =>
-    keepConversationDraft(replyKey, { edit: next });
+  const setEdit = (next: { id: string; text: string } | null) => {
+    if (next === null) conversationDrafts.delete(editKey);
+    else conversationDrafts.set(editKey, next);
+    for (const listener of conversationDraftListeners) listener();
+  };
   const [savingEdit, setSavingEdit] = useState(false);
-  const replyRef = useRef<HTMLTextAreaElement>(null);
   const [loadedPage, setLoadedPage] = useState<
     (PullRequestThreadCommentsResult & { readonly threadId: string }) | null
   >(null);
@@ -361,33 +311,11 @@ export function ReviewThreadCard({
           : previous,
       );
       // A remounted card may hold a newer draft than the one this save sent.
-      const current = conversationDrafts.get(replyKey)?.edit;
+      const current = conversationDrafts.get(editKey);
       if (current?.id === commentId && current.text === body) setEdit(null);
     }
   };
 
-  const send = async (text: string) => {
-    const trimmed = text.trim();
-    const store = usePullRequestReviewStore.getState();
-    if (trimmed.length === 0 || pending || !store.beginReply(replyKey)) return;
-    const submittedDraft = store.replies[replyKey] ?? "";
-    const result = await settlePromise(async () => {
-      if (!(await onReply(trimmed))) return;
-      // Replies return no comment; retain loaded data and reopen pagination for a later read.
-      setLoadedPage((previous) =>
-        previous?.threadId === thread.id
-          ? {
-              ...previous,
-              nextCursor: previous.nextCursor ?? thread.nextCommentsCursor ?? null,
-            }
-          : previous,
-      );
-      store.clearReply(replyKey, submittedDraft);
-      setReplying(false);
-    });
-    store.finishReply(replyKey);
-    if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-  };
   const loadMore = async () => {
     if (nextCommentsCursor === null || loadingMore) return;
     setLoadingMore(true);
@@ -544,63 +472,27 @@ export function ReviewThreadCard({
             </div>
           ) : null}
 
-          {canReply ? (
-            replying || reply.length > 0 ? (
-              <SpeechTextField
-                environmentId={environmentId}
-                projectId={reference.projectId}
-                ownerKey={`pr-reply:${replyKey}`}
-                text={reply}
-                textareaRef={replyRef}
-                onTextChange={setReply}
-                disabled={replyDisabled}
-              >
-                {(speech) => (
-                  <div className="mt-2">
-                    <PullRequestMarkdownTextarea
-                      ref={replyRef}
-                      readOnly={speech.freezesEditor}
-                      autoFocus={replying}
-                      size="sm"
-                      completionScope={completionScope}
-                      value={reply}
-                      placeholder={gt({ context: "noun, placeholder" })`Reply`}
-                      aria-label={gt`Reply to this conversation`}
-                      onValueChange={setReply}
-                      onKeyDown={submitKeys({
-                        value: reply,
-                        pending: replyDisabled,
-                        allowEmpty: speech.blocksSubmission,
-                        onSubmit: () => speech.submitAfterDictation((text) => void send(text)),
-                        onCancel: () =>
-                          speech.state.phase === "idle" ? cancelReply() : speech.cancel(),
-                      })}
-                    />
-                    <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
-                      <TextFieldSpeechControls speech={speech} disabled={replyDisabled} />
-                      <Button size="xs" variant="ghost" onClick={cancelReply}>
-                        <T>Cancel</T>
-                      </Button>
-                      <Button
-                        size="xs"
-                        disabled={
-                          speech.preparing ||
-                          replyDisabled ||
-                          (!speech.blocksSubmission && reply.trim().length === 0)
-                        }
-                        onClick={() => speech.submitAfterDictation((text) => void send(text))}
-                      >
-                        <T context="verb, button">Reply</T>
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              </SpeechTextField>
-            ) : (
-              <Button size="xs" variant="ghost" className="mt-2" onClick={() => setReplying(true)}>
-                <T context="verb, button">Reply</T>
-              </Button>
-            )
+          {onReply ? (
+            <PullRequestThreadReply
+              environmentId={environmentId}
+              reference={reference}
+              threadId={thread.id}
+              completionScope={completionScope}
+              pending={pending}
+              onReply={async (body) => {
+                if (!(await onReply(body))) return false;
+                // Replies return no comment, so keep loaded pages and reopen pagination.
+                setLoadedPage((previous) =>
+                  previous?.threadId === thread.id
+                    ? {
+                        ...previous,
+                        nextCursor: previous.nextCursor ?? thread.nextCommentsCursor ?? null,
+                      }
+                    : previous,
+                );
+                return true;
+              }}
+            />
           ) : null}
         </>
       ) : null}

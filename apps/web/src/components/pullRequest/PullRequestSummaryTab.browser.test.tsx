@@ -41,6 +41,10 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
     ...actual,
     pullRequestEnvironment: {
       ...actual.pullRequestEnvironment,
+      replyToThread: {
+        ...actual.pullRequestEnvironment.replyToThread,
+        permissionAtom: () => allowed,
+      },
       update: {
         ...actual.pullRequestEnvironment.update,
         permissionAtom: () => (state.canUpdate ? allowed : denied),
@@ -59,6 +63,7 @@ function setup() {
 
 import "~/index.css";
 import { act, render as renderUi } from "../../../test/render";
+import { PullRequestTimelineTab } from "./PullRequestTimelineTab";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
 
 const detail: PullRequestDetailView = {
@@ -191,4 +196,66 @@ it("ticks a description checkbox placed after an attachment and edits from the t
     screen.container.querySelector<HTMLButtonElement>('[aria-label="Edit description"]')!.click(),
   );
   expect(screen.container.querySelector("textarea")!.value).toBe(ticked);
+});
+
+it("keeps a failed thread reply across Summary and Timeline until it posts", async () => {
+  setup();
+  const comment = {
+    id: "root",
+    author: detail.author,
+    body: "Should we show all attachments?",
+    createdAt: detail.createdAt,
+    url: null,
+  };
+  const view: PullRequestDetailView = {
+    ...detail,
+    capabilities: {
+      ...detail.capabilities,
+      review: { ...detail.capabilities.review, reply: true },
+    },
+    reviewThreads: [
+      {
+        id: "conversation",
+        path: "Attachments.vue",
+        line: 98,
+        side: "right",
+        isResolved: false,
+        isOutdated: false,
+        comments: [comment, { ...comment, id: "response", body: "I think so." }],
+      },
+    ],
+  };
+  await using screen = await renderUi(
+    tab({ ...view, viewerPermissions: { ...view.viewerPermissions, comment: false } }),
+  );
+  const button = screen.getByRole("button", { name: "Reply", exact: true });
+  await expect.element(button).not.toBeInTheDocument();
+  await screen.rerender(tab(view));
+  const input = screen.getByRole("textbox", { name: "Reply to this conversation" });
+  await button.click();
+  await input.fill("Let's do that.");
+  state.update.mockResolvedValueOnce({ _tag: "Failure" });
+  await button.click();
+  await expect.element(input).toHaveValue("Let's do that.");
+  await screen.rerender(
+    <div style={{ height: 600 }}>
+      <PullRequestTimelineTab
+        scrollerRef={() => {}}
+        environmentId={EnvironmentId.make("environment")}
+        reference={view}
+        detail={view}
+        order="oldest"
+        onOpenCommit={() => {}}
+        onRefresh={() => {}}
+      />
+    </div>,
+  );
+  await expect.element(input).toHaveValue("Let's do that.");
+  await button.click();
+  await expect.element(input).not.toBeInTheDocument();
+  expect(state.update).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      input: expect.objectContaining({ threadId: "conversation", body: "Let's do that." }),
+    }),
+  );
 });

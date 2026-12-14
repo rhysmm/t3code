@@ -63,6 +63,7 @@ import { PullRequestMoreReplies } from "./PullRequestMoreReplies";
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
 import { PullRequestReactionBar } from "./PullRequestReactions";
 import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
+import { PullRequestThreadReply, usePullRequestThreadReply } from "./PullRequestThreadReply";
 import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton";
 import {
   PullRequestActorAvatar,
@@ -85,6 +86,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ReactionSurface {
   revealAnchor?: string | null;
+  readonly replyToThread: ReturnType<typeof usePullRequestThreadReply>;
   readonly canReact: (event: PullRequestTimelineEvent) => boolean;
   /** Absent where there is no composer beside the panel to add a remark to. */
   readonly onAddToChat?: ((comment: PullRequestComment) => void) | undefined;
@@ -536,6 +538,7 @@ function ReviewThreadEvent({
         )) ||
         (!thread.isResolved && !dismissed)),
   );
+  const { replyToThread } = reactions;
   const replyCount = thread.replies.length + thread.moreReplies;
 
   return (
@@ -647,6 +650,15 @@ function ReviewThreadEvent({
         <div className="px-2">
           <PullRequestMoreReplies {...thread} threadRef={reactions.threadRef} />
         </div>
+      ) : null}
+      {expanded && replyToThread ? (
+        <PullRequestThreadReply
+          environmentId={reactions.environmentId}
+          reference={reactions.reference}
+          threadId={thread.id}
+          completionScope={reactions.completionScope}
+          onReply={(body) => replyToThread(thread.id, body)}
+        />
       ) : null}
     </div>
   );
@@ -933,7 +945,9 @@ export function PullRequestTimelineTab({
 
   const term = changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest);
   const newestCommitAt = newestPullRequestCommitAt(detail.commits);
+  const replyToThread = usePullRequestThreadReply(environmentId, reference, detail, onRefresh);
   const reactions: ReactionSurface = {
+    replyToThread,
     revealAnchor: anchor,
     canReact: (event) =>
       event.comment !== undefined && canReactPullRequestComment(detail, event.comment),
