@@ -19,12 +19,13 @@ const { Children, mocks } = vi.hoisted(() => ({
     tasks: [] as ScheduledTask[],
     timePicker: null as {
       value: Date;
+      onDismiss: () => void;
       onValueChange: (event: unknown, selected: Date) => void;
     } | null,
   },
 }));
 vi.mock("react-native", () => ({
-  Platform: { OS: "ios" },
+  Platform: { OS: process.env.T3_MOBILE_TEST_PLATFORM ?? "ios" },
   View: Children,
   TextInput: () => null,
   Pressable: ({ children, onPress }: { children?: ReactNode; onPress: () => void }) => (
@@ -112,7 +113,9 @@ vi.mock("../../state/entities", () => ({
     { environmentId: "target", id: "target-project", title: "Target project" },
   ],
   useServerConfigs: () => new Map(),
-  useEnvironmentServerConfig: () => null,
+  useEnvironmentServerConfig: () => ({
+    environment: { platform: {}, capabilities: { scheduledTaskAdvancedSchedules: true } },
+  }),
   useThreadShell: () => null,
 }));
 vi.mock("./settings-environment-filter", () => ({
@@ -234,6 +237,20 @@ describe("scheduled task batched edits", () => {
       }),
     });
   });
+  it("adds a time inline on iOS or after confirmation on Android", () => {
+    const times = () =>
+      appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current?.draft.schedule.timesOfDay;
+    act(() => button("Add time").click());
+    if (process.env.T3_MOBILE_TEST_PLATFORM === "android") {
+      act(() => mocks.timePicker?.onDismiss());
+      expect(times()).toEqual(["05:00"]);
+      act(() => button("Add time").click());
+    } else {
+      expect(times()).toEqual(["05:00", "06:00"]);
+    }
+    act(() => mocks.timePicker?.onValueChange({}, new Date(2024, 0, 7, 13, 30)));
+    expect(times()).toEqual(["05:00", "13:30"]);
+  });
   it("keeps a fixed time on a DST spring-forward day in the phone's zone", () => {
     const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
     if (!editor) throw new Error("Missing editor");
@@ -246,7 +263,7 @@ describe("scheduled task batched edits", () => {
       act(() =>
         startScheduledTaskEditor({
           ...editor,
-          draft: { ...editor.draft, schedule: { ...editor.draft.schedule, timeOfDay: "02:30" } },
+          draft: { ...editor.draft, schedule: { ...editor.draft.schedule, timesOfDay: ["02:30"] } },
         }),
       );
       const timeRow = Array.from(container.querySelectorAll("button")).find((element) =>
@@ -265,7 +282,7 @@ describe("scheduled task batched edits", () => {
         label,
         pickerTime: [picker.value.getHours(), picker.value.getMinutes()],
         saved: appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current?.draft.schedule
-          .timeOfDay,
+          .timesOfDay[0],
       }).toEqual({
         label: `Time${new Date(Date.UTC(2000, 0, 1, 2, 30)).toLocaleTimeString([], {
           hour: "numeric",

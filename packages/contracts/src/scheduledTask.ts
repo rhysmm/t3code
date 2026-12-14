@@ -18,9 +18,25 @@ import {
 } from "./orchestrationV2.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
 
-const TimeOfDay = TrimmedNonEmptyString.check(
-  Schema.isPattern(/^([01]?\d|2[0-3]):([0-5]\d)$/),
-).annotate({ description: "Local time as HH:MM, such as 09:30." });
+const timeOfDayPattern = /^([01]?\d|2[0-3]):([0-5]\d)$/;
+const TimeOfDay = TrimmedNonEmptyString.check(Schema.isPattern(timeOfDayPattern)).annotate({
+  description: "Local time as HH:MM, such as 09:30.",
+});
+
+export function normalizeScheduleTimes(times: readonly string[]): string[] {
+  if (!times.every((time) => timeOfDayPattern.test(time))) return [];
+  return [...new Set(times.map((time) => time.padStart(5, "0")))].sort();
+}
+
+export function isValidScheduleWindow(startTime: string, endTime: string, everyMinutes: number) {
+  return (
+    Number.isSafeInteger(everyMinutes) &&
+    everyMinutes > 0 &&
+    timeOfDayPattern.test(startTime) &&
+    timeOfDayPattern.test(endTime) &&
+    startTime.padStart(5, "0") < endTime.padStart(5, "0")
+  );
+}
 
 export const MIN_SCHEDULED_TASK_INTERVAL_MS = 60_000;
 
@@ -31,19 +47,46 @@ const ScheduledTaskIntervalSchedule = Schema.Struct({
   everyMs: ScheduledTaskIntervalMs,
 });
 
+const Weekdays = Schema.optional(
+  Schema.Array(
+    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 })).annotate({
+      description: "Weekday. 0 is Sunday, 6 is Saturday.",
+    }),
+  ).annotate({
+    description: "Default: every day.",
+  }),
+);
+
 const ScheduledTaskFixedTimeSchedule = Schema.Struct({
   type: Schema.Literal("fixed_time"),
   timeOfDay: TimeOfDay,
-  weekdays: Schema.optional(
-    Schema.Array(
-      Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 })).annotate({
-        description: "Weekday. 0 is Sunday, 6 is Saturday.",
-      }),
-    ).annotate({
-      description: "Default: every day.",
-    }),
-  ),
+  weekdays: Weekdays,
 });
+
+const ScheduledTaskFixedTimesSchedule = Schema.Struct({
+  type: Schema.Literal("fixed_times"),
+  timesOfDay: Schema.Array(TimeOfDay).check(
+    Schema.isMinLength(2),
+    Schema.makeFilter(
+      (times) => normalizeScheduleTimes(times).length === times.length || "Use distinct times.",
+    ),
+  ),
+  weekdays: Weekdays,
+});
+
+const ScheduledTaskWindowedIntervalSchedule = Schema.Struct({
+  type: Schema.Literal("windowed_interval"),
+  startTime: TimeOfDay,
+  endTime: TimeOfDay,
+  everyMinutes: Schema.Int.check(Schema.isGreaterThan(0)),
+  weekdays: Weekdays,
+}).check(
+  Schema.makeFilter(
+    ({ startTime, endTime, everyMinutes }) =>
+      isValidScheduleWindow(startTime, endTime, everyMinutes) ||
+      "Use a start time before the end time on the same day.",
+  ),
+);
 
 const ISO_WITH_OFFSET =
   /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
@@ -207,6 +250,8 @@ const ScheduledTaskUpsertWebhookSchedule = Schema.Struct({
 export const ScheduledTaskSchedule = Schema.Union([
   ScheduledTaskIntervalSchedule,
   ScheduledTaskFixedTimeSchedule,
+  ScheduledTaskFixedTimesSchedule,
+  ScheduledTaskWindowedIntervalSchedule,
   ScheduledTaskOnceSchedule,
   ScheduledTaskWebhookSchedule,
 ]);
@@ -222,6 +267,8 @@ export const ScheduledTaskUpsertSchedule = Schema.Union([
     }),
   }),
   ScheduledTaskFixedTimeSchedule,
+  ScheduledTaskFixedTimesSchedule,
+  ScheduledTaskWindowedIntervalSchedule,
   ScheduledTaskOnceSchedule,
   ScheduledTaskUpsertWebhookSchedule,
 ]);

@@ -66,6 +66,7 @@ import {
   currentFixedTimeSlot,
   isMissedFixedTimeRun,
   isSameSchedule,
+  isWithinScheduleWindow,
   nextScheduledRunAt,
 } from "./Schedule.ts";
 import {
@@ -1131,6 +1132,20 @@ export const layer = Layer.effect(
         ) {
           return { task: active, threadId: null, dispatchFailed: false };
         }
+        // An earlier dispatch in this batch may have delayed this task until closing.
+        if (
+          trigger === "scheduled" &&
+          active.schedule.type === "windowed_interval" &&
+          !isWithinScheduleWindow(active.schedule, startedAt)
+        ) {
+          yield* rescheduleMissedRun(
+            active,
+            startedAt,
+            "missed",
+            "Missed a scheduled run because its time window ended.",
+          );
+          return { task: active, threadId: null, dispatchFailed: false };
+        }
         // A thread that stays busy would otherwise collect one copy of the
         // prompt per interval. A failed read falls through to the normal send.
         if (
@@ -1486,11 +1501,18 @@ export const layer = Layer.effect(
             const decoded = yield* Effect.result(decodeRow(row));
             if (Result.isSuccess(decoded)) {
               const task = decoded.success;
-              const slot = task.enabled ? currentFixedTimeSlot(task.schedule, now) : null;
               const startedAt =
                 task.lastRunAt === null ? Option.none() : DateTime.make(task.lastRunAt);
               const scheduledNext =
                 task.nextRunAt === null ? Option.none() : DateTime.make(task.nextRunAt);
+              // An edit during dispatch can move the next occurrence past an otherwise eligible slot.
+              const current = task.enabled ? currentFixedTimeSlot(task.schedule, now) : null;
+              const slot =
+                current !== null &&
+                Option.isSome(scheduledNext) &&
+                DateTime.toEpochMillis(scheduledNext.value) <= DateTime.toEpochMillis(current)
+                  ? current
+                  : null;
               // A slot still on time that came after the interrupted run started was never sent.
               const next =
                 slot !== null &&
@@ -1505,9 +1527,7 @@ export const layer = Layer.effect(
                   ? DateTime.make(task.schedule.runAt)
                   : slot !== null &&
                       Option.isSome(startedAt) &&
-                      DateTime.toEpochMillis(startedAt.value) >= DateTime.toEpochMillis(slot) &&
-                      Option.isSome(scheduledNext) &&
-                      DateTime.toEpochMillis(scheduledNext.value) <= DateTime.toEpochMillis(slot)
+                      DateTime.toEpochMillis(startedAt.value) >= DateTime.toEpochMillis(slot)
                     ? Option.some(slot)
                     : Option.none();
               const retry =

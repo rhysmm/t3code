@@ -353,6 +353,7 @@ it.effect("a one-time run a restart interrupted after dispatch is not sent again
 const restartAfterInterruptedFixedTimeRun = (options: {
   readonly accepted: boolean;
   readonly slotAlreadyCompleted?: boolean;
+  readonly edited?: boolean;
 }) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -362,7 +363,7 @@ const restartAfterInterruptedFixedTimeRun = (options: {
         { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
       );
     const slot = at(9, 0, 9);
-    const nextSlot = at(9, 0, 10);
+    const nextSlot = options.edited ? at(13, 0, 9) : at(9, 0, 10);
     const startedAt = options.slotAlreadyCompleted ? at(9, 2, 9) : at(9, 0, 9, 1);
     const slotIso = DateTime.formatIso(DateTime.toUtc(slot));
     const nextSlotIso = DateTime.formatIso(DateTime.toUtc(nextSlot));
@@ -372,10 +373,12 @@ const restartAfterInterruptedFixedTimeRun = (options: {
       sql,
       {
         id: "fixed-interrupted",
-        next: options.slotAlreadyCompleted ? nextSlotIso : slotIso,
+        next: options.slotAlreadyCompleted || options.edited ? nextSlotIso : slotIso,
         enabled: 1,
         status: "running",
-        scheduleJson: '{"type":"fixed_time","timeOfDay":"09:00"}',
+        scheduleJson: options.edited
+          ? '{"type":"fixed_times","timesOfDay":["09:01","13:00"]}'
+          : '{"type":"fixed_time","timeOfDay":"09:00"}',
       },
       slotIso,
     );
@@ -448,16 +451,19 @@ it.effect(
     }),
 );
 
-it.effect("a fixed-time run a restart interrupted after dispatch is not sent again", () =>
-  Effect.gen(function* () {
-    const { launches, row, nextSlotIso } = yield* restartAfterInterruptedFixedTimeRun({
-      accepted: true,
-    });
-    assert.deepEqual(launches, []);
-    assert.equal(row?.last_run_status, "failed");
-    assert.equal(row?.next_run_at, nextSlotIso);
-    assert.equal(row?.run_count, 1);
-  }),
+it.effect.each([false, true])(
+  "a restart after dispatch does not re-fire a completed or pre-edit slot (edited: %s)",
+  (edited) =>
+    Effect.gen(function* () {
+      const { launches, row, nextSlotIso } = yield* restartAfterInterruptedFixedTimeRun({
+        accepted: true,
+        edited,
+      });
+      assert.deepEqual(launches, []);
+      assert.equal(row?.last_run_status, "failed");
+      assert.equal(row?.next_run_at, nextSlotIso);
+      assert.equal(row?.run_count, 1);
+    }),
 );
 
 it.effect(

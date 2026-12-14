@@ -54,9 +54,13 @@ Enable **Settings → Source control & issues → Automatically pull** to fast-f
 
 Create and manage scheduled tasks in **Settings → Scheduled tasks** (web, desktop, and mobile).
 
-- **Schedules**: Recurring fixed-time schedules use the target environment's time zone. **Once** uses your local time zone (runs on reconnect if offline).
+- **Schedules**: Fixed times and restricted intervals use the target environment's time zone. **Once** uses your local time zone (runs on reconnect if offline).
 - **Destination**: Choose **New thread each run**, **One thread (continue conversation)**, or **One thread (fresh session each run)**. Deleting a target thread deletes tasks bound to it; archiving a target thread causes runs to fail (settle it instead).
 - **Controls**: Edit, pause, resume, run now (except webhook tasks), or delete from the list.
+
+To run one task several times a day, choose **At a time**, select **Add time** for each additional run, and choose the days they share.
+
+For a repeating interval, turn on **Only during specific hours** and choose the hours and days. The interval starts at the beginning of the range each day and stops before the end. For example, every 60 minutes from 9 AM until 5 PM on weekdays runs eight times, with the last run at 4 PM. The start and end must be on the same day.
 
 ### Webhook automations
 

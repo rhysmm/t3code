@@ -196,7 +196,10 @@ const EMPTY_DRAFT: DraftState = {
   enabled: true,
   scheduleMode: "fixed",
   intervalMinutes: "15",
-  timeOfDay: "09:00",
+  timesOfDay: [{ id: 0, time: "09:00" }],
+  limitHours: false,
+  startTime: "09:00",
+  endTime: "17:00",
   runAt: "",
   savedRunAt: "",
   weekdays: new Set([1, 2, 3, 4, 5]),
@@ -1478,6 +1481,9 @@ function ScheduledTaskEditorForm({
   const { scope, connectedEnvironments } = useSettingsScope();
   const [environmentId, setEnvironmentId] = useState(initialEnvironmentId);
   const environment = useEnvironment(environmentId);
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const offersAdvancedSchedules =
+    environment?.serverConfig?.environment.capabilities.scheduledTaskAdvancedSchedules === true;
   // Older servers reject one-time schedules, so offer Once only where it can save.
   const offersOnce =
     environment?.serverConfig?.environment.capabilities.oneTimeSchedules === true ||
@@ -1533,6 +1539,9 @@ function ScheduledTaskEditorForm({
     tasksQuery.data !== null &&
     !tasksQuery.data.tasks.some((entry) => entry.id === draft.editingId);
   const runAtZone = scheduleTimeZoneLabel(tasksQuery.data?.timeZone);
+  const windowed = draft.scheduleMode === "interval" && draft.limitHours;
+  const multipleTimes = draft.scheduleMode === "fixed" && draft.timesOfDay.length > 1;
+  const preview = windowed || multipleTimes ? scheduleFromDraft(draft) : null;
   const liveTask = tasksQuery.data
     ? (tasksQuery.data.tasks.find((entry) => entry.id === draft.editingId) ?? null)
     : task;
@@ -1643,6 +1652,13 @@ function ScheduledTaskEditorForm({
       (!Number.isSafeInteger(schedule.everyMs) || schedule.everyMs < MIN_SCHEDULED_TASK_INTERVAL_MS)
     ) {
       reportFailure(gt`Invalid interval`, gt`Enter an interval of at least one minute.`);
+      return;
+    }
+    if ((windowed || multipleTimes) && !offersAdvancedSchedules) {
+      reportFailure(
+        gt`Invalid run time`,
+        gt`Update this environment to use multiple times or specific hours.`,
+      );
       return;
     }
     if (schedule.type === "once" && !offersOnce) {
@@ -2245,35 +2261,143 @@ function ScheduledTaskEditorForm({
                 />
               </div>
             ) : draft.scheduleMode === "fixed" ? (
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="flex items-center gap-2">
-                  <Label htmlFor="scheduled-task-time">
-                    <T>Run at</T>
+              <div className="flex flex-wrap items-center gap-2">
+                <Label htmlFor="scheduled-task-time-0">
+                  <T>Run at</T>
+                </Label>
+                {draft.timesOfDay.map(({ id, time }, index) => (
+                  <div key={id} className="flex items-center gap-1">
+                    <Input
+                      type="time"
+                      id={`scheduled-task-time-${index}`}
+                      aria-label={index === 0 ? undefined : gt`Run time ${{ number: index + 1 }}`}
+                      aria-describedby={
+                        runAtZone === undefined ? undefined : "scheduled-task-time-zone"
+                      }
+                      nativeInput
+                      className="w-32"
+                      value={time}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setDraft((current) => ({
+                          ...current,
+                          timesOfDay: current.timesOfDay.with(index, { id, time: value }),
+                        }));
+                      }}
+                    />
+                    {multipleTimes ? (
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={gt`Remove time ${{ number: index + 1 }}`}
+                        onClick={() =>
+                          setDraft((current) => ({
+                            ...current,
+                            timesOfDay: current.timesOfDay.toSpliced(index, 1),
+                          }))
+                        }
+                      >
+                        <Trash2Icon />
+                      </Button>
+                    ) : null}
+                  </div>
+                ))}
+                {runAtZone === undefined ? null : (
+                  <span id="scheduled-task-time-zone" className="text-xs text-muted-foreground">
+                    {runAtZone}
+                  </span>
+                )}
+                {offersAdvancedSchedules ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={draft.timesOfDay.some(({ time }) => !time)}
+                    onClick={() =>
+                      setDraft((current) => ({
+                        ...current,
+                        timesOfDay: [
+                          ...current.timesOfDay,
+                          { id: current.timesOfDay.at(-1)!.id + 1, time: "" },
+                        ],
+                      }))
+                    }
+                  >
+                    <PlusIcon />
+                    <T>Add time</T>
+                  </Button>
+                ) : null}
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Label htmlFor="scheduled-task-interval">
+                    <T>Run every</T>
                   </Label>
                   <Input
-                    type="time"
-                    id="scheduled-task-time"
-                    aria-describedby={
-                      runAtZone === undefined ? undefined : "scheduled-task-time-zone"
-                    }
+                    type="number"
+                    id="scheduled-task-interval"
                     nativeInput
-                    className="w-32"
-                    value={draft.timeOfDay}
+                    min={1}
+                    step={windowed ? 1 : "any"}
+                    className="w-24"
+                    value={draft.intervalMinutes}
                     onChange={(event) =>
-                      setDraft((current) => ({ ...current, timeOfDay: event.target.value }))
+                      setDraft((current) => ({ ...current, intervalMinutes: event.target.value }))
                     }
                   />
-                  {runAtZone === undefined ? null : (
-                    <span id="scheduled-task-time-zone" className="text-xs text-muted-foreground">
-                      {runAtZone}
-                    </span>
-                  )}
                   <span className="text-xs text-muted-foreground">
-                    <T context="between the run time and the weekday buttons, as in Run at 9:00 on Mon Wed">
-                      on
-                    </T>
+                    {gt`${plural(
+                      { count: Number(draft.intervalMinutes) },
+                      {
+                        one: "minute",
+                        other: "minutes",
+                      },
+                    )}`}
                   </span>
                 </div>
+                {offersAdvancedSchedules || windowed ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <Label htmlFor="scheduled-task-limit-hours">
+                      <T>Only during specific hours</T>
+                    </Label>
+                    <Switch
+                      id="scheduled-task-limit-hours"
+                      checked={draft.limitHours}
+                      onCheckedChange={(limitHours) =>
+                        setDraft((current) => ({ ...current, limitHours }))
+                      }
+                    />
+                  </div>
+                ) : null}
+                {windowed ? (
+                  <div className="flex flex-wrap items-center gap-3">
+                    {(["startTime", "endTime"] as const).map((field) => (
+                      <div key={field} className="flex items-center gap-2">
+                        <Label htmlFor={`scheduled-task-${field}`}>
+                          {field === "startTime" ? gt`From` : gt`Stop before`}
+                        </Label>
+                        <Input
+                          type="time"
+                          id={`scheduled-task-${field}`}
+                          nativeInput
+                          className="w-32"
+                          value={draft[field]}
+                          onChange={(event) => {
+                            const value = event.target.value;
+                            setDraft((current) => ({ ...current, [field]: value }));
+                          }}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </>
+            )}
+            {draft.scheduleMode === "fixed" || windowed ? (
+              <div className="flex flex-wrap items-center gap-3">
+                <Label>
+                  <T>Days to run</T>
+                </Label>
                 <ToggleGroup
                   multiple
                   variant="outline"
@@ -2299,34 +2423,19 @@ function ScheduledTaskEditorForm({
                   ))}
                 </ToggleGroup>
               </div>
-            ) : (
-              <div className="flex items-center gap-2">
-                <Label htmlFor="scheduled-task-interval">
-                  <T>Run every</T>
-                </Label>
-                <Input
-                  type="number"
-                  id="scheduled-task-interval"
-                  nativeInput
-                  min={1}
-                  step="any"
-                  className="w-24"
-                  value={draft.intervalMinutes}
-                  onChange={(event) =>
-                    setDraft((current) => ({ ...current, intervalMinutes: event.target.value }))
-                  }
-                />
-                <span className="text-xs text-muted-foreground">
-                  {gt`${plural(
-                    { count: Number(draft.intervalMinutes) },
-                    {
-                      one: "minute",
-                      other: "minutes",
-                    },
-                  )}`}
-                </span>
-              </div>
-            )}
+            ) : null}
+            {preview?.type === "windowed_interval" || preview?.type === "fixed_times" ? (
+              <p className="text-sm text-muted-foreground">
+                {scheduleLabel(
+                  preview,
+                  timestampFormat,
+                  tasksQuery.data?.timeZone,
+                  undefined,
+                  messages,
+                  locale,
+                )}
+              </p>
+            ) : null}
           </div>
 
           <div className="flex items-center justify-between gap-4">

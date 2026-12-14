@@ -125,7 +125,52 @@ describe("fixed-time scheduled tasks", () => {
     });
     expect(scheduleFromDraft(draft)).toEqual({ type: "fixed_time", timeOfDay: "14:30" });
     // A native time input reports "" when it is cleared or only partly filled.
-    expect(scheduleFromDraft({ ...draft, timeOfDay: "" })).toBeNull();
+    expect(scheduleFromDraft({ ...draft, timesOfDay: [{ id: 0, time: "" }] })).toBeNull();
+  });
+
+  it("preserves multiple run times and weekdays until a time is removed", () => {
+    const draft = taskToDraft({
+      ...legacyTask,
+      schedule: {
+        type: "fixed_times",
+        timesOfDay: ["13:00", "7:00"],
+        weekdays: [2, 4],
+      },
+    });
+    expect(draft.timesOfDay.map(({ time }) => time)).toEqual(["07:00", "13:00"]);
+    expect(scheduleFromDraft(draft)).toEqual({
+      type: "fixed_times",
+      timesOfDay: ["07:00", "13:00"],
+      weekdays: [2, 4],
+    });
+    expect(scheduleFromDraft({ ...draft, timesOfDay: draft.timesOfDay.slice(1) })).toEqual({
+      type: "fixed_time",
+      timeOfDay: "13:00",
+      weekdays: [2, 4],
+    });
+    for (const time of ["", "7:00"]) {
+      expect(
+        scheduleFromDraft({ ...draft, timesOfDay: draft.timesOfDay.with(1, { id: 1, time }) }),
+      ).toBeNull();
+    }
+  });
+
+  it("round-trips weekday hours and returns to an elapsed interval when the window is off", () => {
+    const schedule = {
+      type: "windowed_interval",
+      startTime: "09:00",
+      endTime: "17:00",
+      everyMinutes: 60,
+      weekdays: [1, 2, 3, 4, 5],
+    } as const;
+    const draft = taskToDraft({ ...legacyTask, schedule });
+    expect(scheduleFromDraft(draft)).toEqual(schedule);
+    expect(scheduleFromDraft({ ...draft, endTime: "08:00" })).toBeNull();
+    expect(scheduleFromDraft({ ...draft, intervalMinutes: "1.5" })).toBeNull();
+    expect(scheduleFromDraft({ ...draft, limitHours: false })).toEqual({
+      type: "interval",
+      everyMs: 3_600_000,
+    });
   });
 });
 

@@ -23,7 +23,11 @@ import { msg } from "gt-i18n";
 import type { MessageResolver } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { buildModelOptions, isModelSelectionUnavailable } from "../modelPicker/modelOptions.ts";
-import { DEFAULT_SCHEDULE, scheduleDraftForTask, type ScheduleDraft } from "./scheduledTaskForm.ts";
+import {
+  DEFAULT_SCHEDULE,
+  scheduleDraftForTask,
+  type ScheduleDraft,
+} from "@t3tools/client-runtime/scheduled-task-draft";
 
 export type ScheduledTaskWorkspace = "worktree" | "root" | "existing_worktree";
 
@@ -140,7 +144,10 @@ function draftSignature(draft: ScheduledTaskDraft): string {
       .sort((a, b) => a.id.localeCompare(b.id))
       .map((option) => [option.id, option.value]),
     draft.schedule.mode,
-    draft.schedule.timeOfDay,
+    draft.schedule.timesOfDay,
+    draft.schedule.windowed,
+    draft.schedule.startTime,
+    draft.schedule.endTime,
     draft.schedule.runAt,
     [...draft.schedule.weekdays].sort((a, b) => a - b),
     draft.schedule.intervalMinutes,

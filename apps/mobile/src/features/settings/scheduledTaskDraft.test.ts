@@ -1,3 +1,8 @@
+import {
+  DEFAULT_SCHEDULE,
+  scheduleDraftForTask,
+  scheduleFromDraft,
+} from "@t3tools/client-runtime/scheduled-task-draft";
 import { describe, expect, it } from "vite-plus/test";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -7,16 +12,47 @@ import {
   ScheduledTaskId,
   type ScheduledTask,
 } from "@t3tools/contracts";
-import {
-  changeDraftProject,
-  editDraft,
-  scheduledTaskDefaultModel,
-  DEFAULT_SCHEDULE,
-  scheduleDraftForTask,
-  scheduleFromDraft,
-} from "./scheduledTaskDraft";
+import { changeDraftProject, editDraft, scheduledTaskDefaultModel } from "./scheduledTaskDraft";
 
 describe("scheduleDraftForTask", () => {
+  it("preserves weekdays when adding or removing a run time", () => {
+    const schedule = {
+      type: "fixed_times",
+      timesOfDay: ["07:00", "13:00"],
+      weekdays: [1, 5],
+    } as const;
+    const draft = scheduleDraftForTask({
+      schedule: { ...schedule, timesOfDay: ["13:00", "7:00"] },
+    });
+    expect(draft.timesOfDay).toEqual(schedule.timesOfDay);
+    expect(scheduleFromDraft(draft)).toEqual(schedule);
+    expect(scheduleFromDraft({ ...draft, timesOfDay: ["07:00", "7:00"] })).toBeNull();
+    expect(scheduleFromDraft({ ...draft, timesOfDay: ["13:00"] })).toEqual({
+      type: "fixed_time",
+      timeOfDay: "13:00",
+      weekdays: [1, 5],
+    });
+  });
+
+  it("keeps a weekday window until the restriction is turned off", () => {
+    const schedule = {
+      type: "windowed_interval",
+      startTime: "09:00",
+      endTime: "17:00",
+      everyMinutes: 60,
+      weekdays: [1, 2, 3, 4, 5],
+    } as const;
+    const draft = scheduleDraftForTask({ schedule });
+    expect(scheduleFromDraft(draft)).toEqual(schedule);
+    expect(scheduleFromDraft({ ...draft, weekdays: [] })).toBeNull();
+    expect(scheduleFromDraft({ ...draft, intervalMinutes: "1.5" })).toBeNull();
+    expect(scheduleFromDraft({ ...draft, endTime: "09:00" })).toBeNull();
+    expect(scheduleFromDraft({ ...draft, windowed: false })).toEqual({
+      type: "interval",
+      everyMs: 3_600_000,
+    });
+  });
+
   it("keeps a webhook signature on save without sending a secret", () => {
     const signature = {
       header: "x-hub-signature-256",

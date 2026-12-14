@@ -71,7 +71,7 @@ const OrchestratorMcpSchedule = Schema.Union([
   OrchestratorMcpScheduleFromJsonString,
 ]).annotate({
   description:
-    "Trigger: {type:'interval',everyMs}, {type:'fixed_time',timeOfDay,weekdays?}, {type:'once',runAt}, or {type:'webhook'}.",
+    "Trigger: {type:'interval',everyMs}, {type:'fixed_time',timeOfDay,weekdays?}, {type:'fixed_times',timesOfDay,weekdays?}, {type:'windowed_interval',startTime,endTime,everyMinutes,weekdays?}, {type:'once',runAt}, or {type:'webhook'}. Local times use the server zone. A window starts at startTime and excludes endTime.",
 });
 
 const OrchestratorMcpTargetOptionsFromRecord = Schema.Record(

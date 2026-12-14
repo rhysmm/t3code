@@ -1,3 +1,8 @@
+import {
+  parseIntervalMinutes,
+  scheduleFromDraft,
+  type ScheduleDraft,
+} from "@t3tools/client-runtime/scheduled-task-draft";
 import { useAtomValue } from "@effect/atom-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import {
@@ -25,6 +30,7 @@ import {
   managedRuntimeModeDenial,
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
+  normalizeScheduleTimes,
   ProjectId,
   resolveProjectProviderInstanceEnabled,
   trimAsciiWhitespace,
@@ -57,7 +63,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { copyText, pickDate, showAlert } from "../../ui/uikit.ts";
 import { openModelPickerForDraft, RUNTIME_MODE_CHOICES } from "../modelPicker/ModelPicker.tsx";
 import { buildModelOptions, findModelOption } from "../modelPicker/modelOptions.ts";
-import { ActionRow, Note, SettingsPage, Switch, TextBlock } from "./controls.tsx";
+import { ActionRow, Note, SettingsPage, Switch, TextBlock, ToggleRow } from "./controls.tsx";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
 import {
@@ -81,9 +87,6 @@ import {
   formatRunAtDate,
   formatRunAtTime,
   nextWholeHour,
-  parseIntervalMinutes,
-  scheduleFromDraft,
-  type ScheduleDraft,
   toggleWeekday,
   weekdayLabel,
 } from "./scheduledTaskForm.ts";
@@ -459,6 +462,8 @@ function ScheduledTaskEditor(props: {
   const activeSession = session !== null && session.key === sessionKey ? session : null;
   const environmentId = activeSession?.environmentId ?? props.initialEnvironmentId;
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const tasks = useAtomValue(tasksAtom(environmentId));
+  const timeZone = AsyncResult.getOrElse(tasks, () => null)?.timeZone;
   const fallbackProject = defaultProjectForEnvironment(allProjects, environmentId);
   const draft: ScheduledTaskDraft =
     activeSession?.draft ??
@@ -518,6 +523,7 @@ function ScheduledTaskEditor(props: {
     effectiveRuntimeMode;
 
   // Bumped when the form replaces text programmatically (e.g. webhook prompt or project switch).
+  const [timeRevision, setTimeRevision] = useState(0);
   const [promptRevision, setPromptRevision] = useState(0);
   const [checkoutPathRevision, setCheckoutPathRevision] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -527,10 +533,25 @@ function ScheduledTaskEditor(props: {
   const webhookDenial = managedCapabilityDenial(config?.managedPolicy, "webhookTasks", m);
   const offersOnce =
     config?.environment.capabilities.oneTimeSchedules === true || task?.schedule.type === "once";
+  const offersAdvanced = config?.environment.capabilities.scheduledTaskAdvancedSchedules === true;
+  const windowed = draft.schedule.mode === "interval" && draft.schedule.windowed;
+  const recurring = draft.schedule.mode === "fixed_time" || windowed;
+  const preview = recurring ? scheduleFromDraft(draft.schedule) : null;
+  const uniqueTimes =
+    draft.schedule.mode === "fixed_time" && !preview
+      ? normalizeScheduleTimes(draft.schedule.timesOfDay)
+      : [];
+  const duplicateTimes =
+    uniqueTimes.length > 0 && uniqueTimes.length < draft.schedule.timesOfDay.length;
   const offersThreadModes = config?.environment.capabilities.scheduledTaskThreadModes === true;
 
   const updateDraft = (update: (current: ScheduledTaskDraft) => ScheduledTaskDraft) =>
     updateScheduledTaskEditorDraft(update);
+  const updateTimes = (update: (times: readonly string[]) => readonly string[]) =>
+    updateDraft((current) => ({
+      ...current,
+      schedule: { ...current.schedule, timesOfDay: update(current.schedule.timesOfDay) },
+    }));
   const updateSchedule = (patch: Partial<ScheduleDraft>) =>
     updateDraft((current) => ({ ...current, schedule: { ...current.schedule, ...patch } }));
 
@@ -583,6 +604,16 @@ function ScheduledTaskEditor(props: {
         m(
           msg`Enter whole minutes from 1 to ${{ max: MAX_WEBHOOK_DELIVERY_AGE_MINUTES }}, or leave it blank.`,
         ),
+      );
+      return;
+    }
+    if (
+      !offersAdvanced &&
+      (planned?.type === "fixed_times" || planned?.type === "windowed_interval")
+    ) {
+      void showAlert(
+        m(msg("Schedule unavailable")),
+        m(msg("Update this environment or choose a single time or an unrestricted interval.")),
       );
       return;
     }
@@ -986,7 +1017,7 @@ function ScheduledTaskEditor(props: {
       </GroupedSection>
       <GroupedSection
         title={m(msg({ context: "noun, section heading" })`Schedule`)}
-        {...(draft.schedule.mode === "fixed_time"
+        {...(recurring
           ? {
               footer: m(
                 msg("Time uses the environment's time zone, which may differ from your phone's."),
@@ -1024,55 +1055,51 @@ function ScheduledTaskEditor(props: {
         </View>
         {draft.schedule.mode === "fixed_time" ? (
           <>
-            <FormField
-              key="time"
-              label={m(msg({ context: "time of day" })`Time`)}
-              placeholder="09:00"
-              defaultValue={draft.schedule.timeOfDay}
-              disabled={disabled}
-              onChange={(timeOfDay) => updateSchedule({ timeOfDay: timeOfDay.trim() })}
-            />
-            <View
-              key="days"
-              layout={{
-                flexDirection: "row",
-                justifyContent: "space-between",
-                paddingLeft: 14,
-                paddingRight: 14,
-                paddingTop: 8,
-                paddingBottom: 12,
-              }}
-            >
-              {DAYS.map((day) => {
-                const on = draft.schedule.weekdays.includes(day);
-                return (
-                  <Pressable
-                    key={day}
+            {draft.schedule.timesOfDay.map((time, index) => (
+              // oxlint-disable-next-line react/no-array-index-key -- Removing a row remounts all uncontrolled fields. Typing must keep the same key.
+              <View key={`${timeRevision}-${index}`}>
+                <FormField
+                  label={m(msg({ context: "time of day" })`Time`)}
+                  placeholder="09:00"
+                  defaultValue={time}
+                  disabled={disabled}
+                  onChange={(value) =>
+                    updateTimes((times) =>
+                      times.map((old, i) => (i === index ? value.trim() : old)),
+                    )
+                  }
+                />
+                {draft.schedule.timesOfDay.length > 1 ? (
+                  <ActionRow
+                    icon="trash"
+                    title={m(msg`Remove time ${{ time }}`)}
+                    disabled={disabled}
                     onPress={() => {
-                      if (disabled) return;
-                      updateDraft((current) => ({
-                        ...current,
-                        schedule: {
-                          ...current.schedule,
-                          weekdays: toggleWeekday(current.schedule.weekdays, day),
-                        },
-                      }));
+                      updateTimes((times) =>
+                        times.length > 1 ? times.filter((_, i) => i !== index) : times,
+                      );
+                      setTimeRevision((revision) => revision + 1);
                     }}
-                    layout={{
-                      width: 40,
-                      height: 32,
-                      justifyContent: "center",
-                      alignItems: "center",
-                    }}
-                    style={{ background: on ? theme.primary : theme.screen, cornerRadius: 16 }}
-                  >
-                    <Text fontSize={13} color={on ? theme.primaryForeground : theme.secondary}>
-                      {weekdayLabel(day, locale)}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+                  />
+                ) : null}
+              </View>
+            ))}
+            {offersAdvanced ? (
+              <ActionRow
+                key="add-time"
+                icon="plus"
+                title={m(msg("Add time"))}
+                disabled={disabled || draft.schedule.timesOfDay.includes("")}
+                onPress={() =>
+                  updateTimes((times) => (times.includes("") ? times : [...times, ""]))
+                }
+              />
+            ) : null}
+            {duplicateTimes ? (
+              <Caption key="time-error" tone="danger">
+                {m(msg("Choose a different time for each run."))}
+              </Caption>
+            ) : null}
           </>
         ) : draft.schedule.mode === "once" ? (
           <ValueRow
@@ -1118,6 +1145,40 @@ function ScheduledTaskEditor(props: {
                   ),
                 )}
               </Caption>
+            ) : null}
+            {offersAdvanced || windowed ? (
+              <ToggleRow
+                key="windowed"
+                title={m(msg("Only during specific hours"))}
+                value={windowed}
+                disabled={disabled}
+                onChange={(windowed) => updateSchedule({ windowed })}
+              />
+            ) : null}
+            {windowed ? (
+              <>
+                <FormField
+                  key="start"
+                  label={m(msg("From"))}
+                  placeholder="09:00"
+                  defaultValue={draft.schedule.startTime}
+                  disabled={disabled}
+                  onChange={(startTime) => updateSchedule({ startTime: startTime.trim() })}
+                />
+                <FormField
+                  key="end"
+                  label={m(msg("Until (exclusive)"))}
+                  placeholder="17:00"
+                  defaultValue={draft.schedule.endTime}
+                  disabled={disabled}
+                  onChange={(endTime) => updateSchedule({ endTime: endTime.trim() })}
+                />
+                {!preview && draft.schedule.weekdays.length > 0 ? (
+                  <Caption key="window-error" tone="danger">
+                    {m(msg("Use whole minutes and an end time after the start time."))}
+                  </Caption>
+                ) : null}
+              </>
             ) : null}
           </>
         ) : webhookDenial !== undefined && draft.enabled ? (
@@ -1194,6 +1255,54 @@ function ScheduledTaskEditor(props: {
             </View>
           </>
         )}
+        {recurring ? (
+          <View
+            key="days"
+            layout={{
+              flexDirection: "row",
+              justifyContent: "space-between",
+              paddingLeft: 14,
+              paddingRight: 14,
+              paddingTop: 8,
+              paddingBottom: 12,
+            }}
+          >
+            {DAYS.map((day) => {
+              const on = draft.schedule.weekdays.includes(day);
+              return (
+                <Pressable
+                  key={day}
+                  onPress={() => {
+                    if (disabled) return;
+                    updateDraft((current) => ({
+                      ...current,
+                      schedule: {
+                        ...current.schedule,
+                        weekdays: toggleWeekday(current.schedule.weekdays, day),
+                      },
+                    }));
+                  }}
+                  layout={{
+                    width: 40,
+                    height: 32,
+                    justifyContent: "center",
+                    alignItems: "center",
+                  }}
+                  style={{ background: on ? theme.primary : theme.screen, cornerRadius: 16 }}
+                >
+                  <Text fontSize={13} color={on ? theme.primaryForeground : theme.secondary}>
+                    {weekdayLabel(day, locale)}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : null}
+        {preview?.type === "windowed_interval" || preview?.type === "fixed_times" ? (
+          <Caption key="summary">
+            {describeSchedule({ schedule: preview, nextRunAt: null }, timeZone, m, locale)}
+          </Caption>
+        ) : null}
         <View
           key="enabled"
           layout={{

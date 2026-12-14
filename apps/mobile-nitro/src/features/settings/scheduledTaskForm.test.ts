@@ -1,13 +1,12 @@
+import {
+  DEFAULT_SCHEDULE,
+  scheduleDraftForTask,
+  scheduleFromDraft,
+} from "@t3tools/client-runtime/scheduled-task-draft";
 import { describe, expect, it } from "@effect/vitest";
 import { mFallback } from "gt-i18n";
 
-import {
-  DEFAULT_SCHEDULE,
-  describeSchedule,
-  scheduleDraftForTask,
-  scheduleFromDraft,
-  toggleWeekday,
-} from "./scheduledTaskForm.ts";
+import { describeSchedule, toggleWeekday } from "./scheduledTaskForm.ts";
 
 describe("scheduleDraftForTask", () => {
   it("opens legacy sub-minute schedules at the writable minimum", () => {
