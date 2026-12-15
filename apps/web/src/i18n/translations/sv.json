@@ -23333,5 +23333,19 @@
   "3fdb7260a7ff62eb": ["Ta bort tid ", ["number"]],
   "dd27f19ebbf46995": "Kommentera nu",
   "90765b75413fd896": "Endast under vissa tider",
-  "b87195031033b18a": "Kördagar"
+  "b87195031033b18a": "Kördagar",
+  "9a4c345abeb9fb4d": "Grenen måste uppdateras innan den kan mergas.",
+  "9bc366e3c342ac88": "Grenen måste uppdateras innan den kan mergas.",
+  "d1587e189544fa51": "Mergestatus",
+  "af61fb0892686157": ["Uppdatering krävs: efter ", ["baseBranch"]],
+  "8b3f496610dc944a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Uppdatering krävs: ", ["formatted"], " commit efter ", ["baseBranch"]],
+        "other": ["Uppdatering krävs: ", ["formatted"], " commits efter ", ["baseBranch"]]
+      }
+    ]
+  ]
 }

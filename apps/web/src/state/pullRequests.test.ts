@@ -52,6 +52,7 @@ vi.mock("@t3tools/client-runtime/state/pull-requests", async (importOriginal) =>
 import { environmentProjects } from "./projects";
 import {
   newestPullRequestObservation,
+  pullRequestDetailToSummary,
   observedPullRequestSummary,
   observePullRequestChecks,
   observePullRequestMetadata,
@@ -114,6 +115,15 @@ describe("pull request summary cache", () => {
       checksState: "passing",
       reviewDecision: "approved",
     });
+    const detail = observed(
+      pullRequestDetailToSummary({
+        ...summary({ observedAt: 250 }),
+        checks: [],
+        reviewDecision: null,
+      } as unknown as PullRequestDetail),
+      250,
+    );
+    expect(newestPullRequestObservation(list, detail)?.summary.reviewDecision).toBe("approved");
     const cleared = observed(summary({ checksState: null, observedAt: 300 }), 300);
     expect(newestPullRequestObservation(list, cleared)?.summary.checksState).toBeNull();
   });

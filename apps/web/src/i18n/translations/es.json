@@ -23492,5 +23492,29 @@
   "3fdb7260a7ff62eb": ["Eliminar hora ", ["number"]],
   "dd27f19ebbf46995": "Comentar ahora",
   "90765b75413fd896": "Solo durante ciertas horas",
-  "b87195031033b18a": "Días de ejecución"
+  "b87195031033b18a": "Días de ejecución",
+  "9a4c345abeb9fb4d": "La rama debe actualizarse antes de fusionar.",
+  "9bc366e3c342ac88": "La rama debe actualizarse antes de fusionar.",
+  "d1587e189544fa51": "Estado de fusión",
+  "af61fb0892686157": ["Actualización necesaria: por detrás de ", ["baseBranch"]],
+  "8b3f496610dc944a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Actualización necesaria: ",
+          ["formatted"],
+          " commit por detrás de ",
+          ["baseBranch"]
+        ],
+        "other": [
+          "Actualización necesaria: ",
+          ["formatted"],
+          " commits por detrás de ",
+          ["baseBranch"]
+        ]
+      }
+    ]
+  ]
 }

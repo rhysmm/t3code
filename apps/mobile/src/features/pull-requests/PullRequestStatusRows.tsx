@@ -237,6 +237,7 @@ export function PullRequestBranchRow(props: RowProps) {
   const summary = action.busy ? gt`Updating…` : pullRequestBranchSummary(props.pr, m);
   const clean = props.pr.mergeability === "mergeable";
   const conflicting = props.pr.mergeability === "conflicting";
+  const updateRequired = !conflicting && props.pr.updateRequired === true;
   const row = (
     <PullRequestCardRow
       title={
@@ -247,17 +248,26 @@ export function PullRequestBranchRow(props: RowProps) {
             : gt({ context: "git branch" })`Branch`
       }
       icon={
-        conflicting ? PullRequestGlyph.conflicting : clean ? "checkmark.circle" : "arrow.branch"
+        conflicting
+          ? PullRequestGlyph.conflicting
+          : updateRequired
+            ? "exclamationmark.triangle"
+            : clean
+              ? "checkmark.circle"
+              : "arrow.branch"
       }
       tint={
         conflicting
           ? "accent-danger-foreground"
-          : clean
-            ? "accent-adaptive-emerald-600-400"
-            : undefined
+          : updateRequired
+            ? "accent-warning-foreground"
+            : clean
+              ? "accent-adaptive-emerald-600-400"
+              : undefined
       }
       value={
-        conflicting || (clean && props.pr.baseComparison !== "behind" && !action.busy)
+        conflicting ||
+        (clean && !updateRequired && props.pr.baseComparison !== "behind" && !action.busy)
           ? undefined
           : summary
       }

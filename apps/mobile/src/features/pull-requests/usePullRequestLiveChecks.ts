@@ -3,10 +3,10 @@ import {
   pullRequestChecksRefreshIntervalMs,
   resolvePullRequestDetailChecks,
 } from "@t3tools/client-runtime/pull-request-checks";
-import type { PullRequestDetail } from "@t3tools/contracts";
+import { isPullRequestMergeabilitySettling, type PullRequestDetail } from "@t3tools/contracts";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { composerPullRequests } from "../../state/pull-requests";
-import { useEnvironmentQuery } from "../../state/query";
+import { useEnvironmentQuery, type EnvironmentQueryView } from "../../state/query";
 import { usePullRequestConnected } from "./usePullRequestConnected";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
 
@@ -39,4 +39,21 @@ export function usePullRequestLiveChecks(
     return () => clearInterval(timer);
   });
   return live;
+}
+
+const SETTLING_REFRESH_INTERVAL_MS = 10_000;
+
+/** Re-reads the detail while it is on screen and the host is still working out if it merges. */
+export function usePullRequestSettlingRefresh(
+  params: PullRequestParams,
+  { data, isPending, refresh }: EnvironmentQueryView<PullRequestDetail>,
+) {
+  const connected = usePullRequestConnected(pullRequestTarget(params).environmentId);
+  const enabled =
+    connected && !isPending && data !== null && isPullRequestMergeabilitySettling(data);
+  useFocusEffect(() => {
+    if (!enabled) return;
+    const timer = setInterval(refresh, SETTLING_REFRESH_INTERVAL_MS);
+    return () => clearInterval(timer);
+  });
 }

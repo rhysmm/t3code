@@ -2117,6 +2117,81 @@ it.effect("deduplicates routed PR reports without dropping draft changes", () =>
   }),
 );
 
+it.effect.each([
+  { provider: "github", mergeability: "unknown", reads: 2, settled: "mergeable" },
+  { provider: "github", mergeability: "mergeable", reads: 1, settled: "mergeable" },
+  { provider: "gitlab", mergeability: "unknown", reads: 1, settled: "unknown" },
+] as const)(
+  "reads $provider detail $reads time(s) in quick succession while mergeability is $mergeability",
+  ({ provider, mergeability, reads, settled }) =>
+    Effect.gen(function* () {
+      let detailReads = 0;
+      const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+      const service = yield* makeService({
+        projects: [
+          project({
+            id: "p1",
+            title: "web",
+            workspaceRoot: "/a",
+            repository: "acme/web",
+            provider,
+          }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make(provider), {
+            getChangeRequest: () =>
+              Effect.sync(() => {
+                detailReads += 1;
+                return {
+                  ...hostedChangeRequest("Description"),
+                  mergeability: detailReads === 1 ? mergeability : "mergeable",
+                };
+              }),
+          }),
+        ],
+      });
+      const read = service.detail({ ...reference, allowStale: false });
+      yield* read;
+      yield* read;
+      assert.strictEqual(detailReads, 1);
+      yield* TestClock.adjust("6 seconds");
+      // A caller that accepts held answers still waits for the settled one.
+      assert.strictEqual((yield* service.detail(reference)).mergeability, settled);
+      yield* read;
+      assert.strictEqual(detailReads, reads);
+    }),
+);
+
+it.effect("keeps a required update while GitHub recomputes the same head", () =>
+  Effect.gen(function* () {
+    const answers = [
+      { mergeability: "unknown", headSha: "a" },
+      { mergeability: "mergeable", headSha: "a", updateRequired: true },
+      { mergeability: "unknown", headSha: "a" },
+      { mergeability: "unknown", headSha: "b" },
+      { mergeability: "mergeable", headSha: "b", updateRequired: false },
+      { mergeability: "unknown", headSha: "b" },
+    ] as const;
+    let reads = 0;
+    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () =>
+            Effect.sync(() => ({ ...hostedChangeRequest("Description"), ...answers[reads++]! })),
+        }),
+      ],
+    });
+    const required: Array<boolean | undefined> = [];
+    for (const _ of answers) {
+      required.push((yield* service.detail({ ...reference, allowStale: false })).updateRequired);
+      yield* TestClock.adjust("61 seconds");
+    }
+    assert.deepStrictEqual(required, [undefined, true, true, undefined, false, undefined]);
+  }),
+);
+
 it.effect("preserves check observation time on cache hits and advances it on refresh", () =>
   Effect.gen(function* () {
     let reads = 0;

@@ -1,6 +1,10 @@
 import type { PullRequestActivity, PullRequestCheck, PullRequestComment } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { pullRequestChecksSummary, pullRequestReviewSummary } from "./pullRequestStatus";
+import {
+  pullRequestBranchSummary,
+  pullRequestChecksSummary,
+  pullRequestReviewSummary,
+} from "./pullRequestStatus";
 
 const author = { login: "julius", name: null, avatarUrl: null };
 function review(state: string, at: string): PullRequestComment {
@@ -85,5 +89,25 @@ describe("mobile overview check status", () => {
     expect(
       pullRequestChecksSummary({ checks: [check("success"), check("cancelled")] }),
     ).toMatchObject({ title: "1 check failing", tint: "accent-danger-foreground" });
+  });
+});
+
+describe("mobile overview branch status", () => {
+  it.each([
+    [{}, "3 behind main"],
+    [{ updateRequired: false }, "3 behind main"],
+    [{ updateRequired: true }, "Update required, 3 behind"],
+    [{ updateRequired: true, baseComparison: "unknown", behindBy: undefined }, "Update required"],
+    [{ updateRequired: true, mergeability: "conflicting" }, "Has conflicts"],
+  ] as const)("says when the host requires an update before merging: %j", (overrides, summary) => {
+    expect(
+      pullRequestBranchSummary({
+        mergeability: "mergeable",
+        baseComparison: "behind",
+        behindBy: 3,
+        baseBranch: "main",
+        ...overrides,
+      }),
+    ).toBe(summary);
   });
 });

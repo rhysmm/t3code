@@ -106,7 +106,18 @@ describe("decodeMergeRequestDetailJson", () => {
         ),
       );
       expect(detail.rebaseRequired).toBe(true);
+      expect(detail.updateRequired).toBe(true);
       expect(detail.mergeability).toBe("mergeable");
+    }
+  });
+
+  it("distinguishes a cleared rebase blocker from an inconclusive merge check", () => {
+    const read = (detailed_merge_status: string | undefined) =>
+      expectSuccess(decodeMergeRequestDetailJson(detailJson({ detailed_merge_status })));
+    expect(read("mergeable")).toMatchObject({ rebaseRequired: false, updateRequired: false });
+    for (const status of [undefined, "checking", "ci_still_running"]) {
+      expect(read(status).rebaseRequired).toBeUndefined();
+      expect(read(status).updateRequired).toBeUndefined();
     }
   });
 

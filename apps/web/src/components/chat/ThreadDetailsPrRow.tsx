@@ -8,7 +8,12 @@ import { preloadPullRequestDetailPanel } from "./rightPanelSurfacePreload";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ProjectId, PullRequestRef } from "@t3tools/contracts";
+import {
+  isPullRequestMergeabilitySettling,
+  type EnvironmentId,
+  type ProjectId,
+  type PullRequestRef,
+} from "@t3tools/contracts";
 import {
   ArrowUpRightIcon,
   EyeIcon,
@@ -21,7 +26,7 @@ import { AsyncResult } from "effect/reactivity";
 import { useState, type MouseEvent as ReactMouseEvent } from "react";
 
 import type { ComposerThreadTarget } from "~/composerDraftStore";
-import { useLiveRefresh } from "~/hooks/useLiveRefresh";
+import { LIVE_REFRESH_MIN_INTERVAL_MS, useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { usePullRequestChecksRefresh } from "~/hooks/usePullRequestChecksRefresh";
 import { cn } from "~/lib/utils";
 import { useServerConfigs } from "~/state/entities";
@@ -39,6 +44,7 @@ import {
   classifyPullRequestChecks,
   describePullRequestChecks,
   isPullRequestConflicting,
+  requiredPullRequestUpdateMethod,
   resolvePullRequestMergeMethod,
   allowedPullRequestMergeMethods,
   resolveThreadPanelPullRequestAction,
@@ -157,7 +163,14 @@ export function ThreadDetailsPrRow({
     () => {
       if (!detailQuery.isPending()) detailQuery.refresh();
     },
-    { enabled: open, key: `workspace-pr:${refreshKey}`, intervalMs: 10 * 60_000 },
+    {
+      enabled: open,
+      key: `workspace-pr:${refreshKey}`,
+      intervalMs:
+        detailData !== null && isPullRequestMergeabilitySettling(detailData)
+          ? LIVE_REFRESH_MIN_INTERVAL_MS
+          : 10 * 60_000,
+    },
   );
   usePullRequestChecksRefresh({
     refresh: () => {
@@ -191,7 +204,7 @@ export function ThreadDetailsPrRow({
   const [confirmingMerge, setConfirmingMerge] = useState(false);
 
   const rowAction =
-    pendingAction === "ready" || pendingAction === "merge"
+    pendingAction === "ready" || pendingAction === "update-branch" || pendingAction === "merge"
       ? pendingAction
       : resolveThreadPanelPullRequestAction(detail);
   if (confirmingMerge && rowAction !== "merge") {
@@ -478,36 +491,51 @@ export function ThreadDetailsPrRow({
                   : gt`Fix the failing checks in this thread`,
               onClick: startFixChecks,
             }
-          : rowAction === "merge"
+          : rowAction === "update-branch"
             ? {
-                label: gt({ context: "verb, merges a pull request" })`Merge`,
-                pendingLabel: gt`Merging...`,
+                label: gt`Update branch`,
+                pendingLabel: gt`Updating...`,
                 pending: actionPending,
                 destructive: false,
                 suffix: null,
-                tooltip: gt`Merge this ${select(
-                  { term },
-                  {
-                    mr: "merge request",
-                    cr: "change request",
-                    other: "pull request",
-                  },
-                )} (${select(
-                  { method: mergeMethodKey },
-                  {
-                    merge: "merge",
-                    squash: "squash",
-                    rebase: "rebase",
-                    fastForward: "fast-forward",
-                    other: "merge",
-                  },
-                )})`,
-                onClick: () => {
-                  setArmedMergeHead(detail?.headSha);
-                  setConfirmingMerge(true);
-                },
+                tooltip: gt`The branch must be updated before merging.`,
+                onClick: () =>
+                  void perform(
+                    "update-branch",
+                    undefined,
+                    requiredPullRequestUpdateMethod(detail) ?? undefined,
+                  ),
               }
-            : null;
+            : rowAction === "merge"
+              ? {
+                  label: gt({ context: "verb, merges a pull request" })`Merge`,
+                  pendingLabel: gt`Merging...`,
+                  pending: actionPending,
+                  destructive: false,
+                  suffix: null,
+                  tooltip: gt`Merge this ${select(
+                    { term },
+                    {
+                      mr: "merge request",
+                      cr: "change request",
+                      other: "pull request",
+                    },
+                  )} (${select(
+                    { method: mergeMethodKey },
+                    {
+                      merge: "merge",
+                      squash: "squash",
+                      rebase: "rebase",
+                      fastForward: "fast-forward",
+                      other: "merge",
+                    },
+                  )})`,
+                  onClick: () => {
+                    setArmedMergeHead(detail?.headSha);
+                    setConfirmingMerge(true);
+                  },
+                }
+              : null;
 
   const watching =
     onStopWatching !== undefined && (detail?.state ?? pr?.state ?? "open") === "open";

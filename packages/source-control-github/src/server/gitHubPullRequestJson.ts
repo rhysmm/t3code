@@ -1111,6 +1111,7 @@ export function toPullRequestWatchFingerprint(
 }
 
 export interface GitHubPullRequestCore extends GitHubPullRequestDetail {
+  readonly updateRequired?: boolean;
   readonly mergeQueueRemoval?: PullRequestMergeQueueRemoval;
   readonly maintainerCanModify: boolean;
   readonly canEditMaintainerEdits: boolean;
@@ -1170,6 +1171,12 @@ export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullReq
       labels: nodesOf(pr.labels),
       statusCheckRollup: toCheckContexts(nodesOf(contexts)),
     }),
+    // The merge queue brings the branch up to date itself, and a push would drop it from the queue.
+    ...(pr.isInMergeQueue
+      ? { updateRequired: false }
+      : pr.mergeStateStatus === "UNKNOWN"
+        ? {}
+        : { updateRequired: pr.state === "OPEN" && pr.mergeStateStatus === "BEHIND" }),
     headRepositoryNameWithOwner: trimmed(pr.headRepository?.nameWithOwner),
     maintainerCanModify: pr.maintainerCanModify,
     canEditMaintainerEdits:

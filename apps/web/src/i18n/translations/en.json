@@ -23192,5 +23192,19 @@
   "3fdb7260a7ff62eb": ["Remove time ", ["number"]],
   "dd27f19ebbf46995": "Comment now",
   "90765b75413fd896": "Only during specific hours",
-  "b87195031033b18a": "Days to run"
+  "b87195031033b18a": "Days to run",
+  "9a4c345abeb9fb4d": "The branch must be updated before merging.",
+  "9bc366e3c342ac88": "The branch must be updated before merging.",
+  "d1587e189544fa51": "Merge status",
+  "af61fb0892686157": ["Update required: behind ", ["baseBranch"]],
+  "8b3f496610dc944a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Update required: ", ["formatted"], " commit behind ", ["baseBranch"]],
+        "other": ["Update required: ", ["formatted"], " commits behind ", ["baseBranch"]]
+      }
+    ]
+  ]
 }

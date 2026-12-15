@@ -22,6 +22,7 @@ import {
 
 import {
   buildAddSelectionToAgentHandoff,
+  resolveBaseFreshness,
   resolveThreadPanelPullRequestAction,
   buildPullRequestCommentContext,
   buildFixFindingHandoff,
@@ -128,7 +129,24 @@ describe("pull request primary control", () => {
     canMerge: true,
     canMarkReady: true,
     canEnableAutoMerge: true,
+    canUpdateRequiredBranch: false,
   };
+
+  it.each([
+    [{}, "update-branch"],
+    [{ autoMergeEnabled: true }, "update-branch"],
+    [{ checksState: "failing" as const }, "update-branch"],
+    [{ hasMergeMethod: false, canMerge: false }, "update-branch"],
+    [{ isDraft: true }, "ready"],
+    [{ mergeability: "conflicting" as const }, "resolve"],
+    [{ state: "merged" as const }, "merged"],
+    [{ canUpdateRequiredBranch: false, autoMergeEnabled: true }, "auto-merge-armed"],
+    [{ canUpdateRequiredBranch: false }, "merge"],
+  ])("puts a required branch update ahead of merging: %j", (overrides, control) => {
+    expect(
+      resolvePullRequestPrimaryControl({ ...open, canUpdateRequiredBranch: true, ...overrides }),
+    ).toBe(control);
+  });
 
   // regression: #9188 pending/failing checks offered Merge instead of auto-merge
   it("moves pending and failing checks to auto-merge", () => {
@@ -769,6 +787,44 @@ describe("a second handoff into the same composer", () => {
   });
 });
 
+describe("how the branch stands against its base", () => {
+  const detail = (overrides: Record<string, unknown> = {}) =>
+    ({
+      state: "open",
+      mergeability: "mergeable",
+      baseComparison: "behind",
+      behindBy: 12,
+      capabilities: { updateMethods: ["merge", "rebase"] },
+      viewerPermissions: { updateMethods: ["merge", "rebase"] },
+      ...overrides,
+    }) as Parameters<typeof resolveBaseFreshness>[0];
+
+  it.each([
+    [{}, { behindBy: 12, required: false }],
+    [{ updateRequired: true }, { behindBy: 12, required: true }],
+    [
+      {
+        updateRequired: true,
+        mergeability: "unknown",
+        baseComparison: "unknown",
+        behindBy: undefined,
+      },
+      { behindBy: null, required: true },
+    ],
+    [
+      { updateRequired: true, behindBy: 0 },
+      { behindBy: null, required: true },
+    ],
+    [{ mergeability: "unknown" }, null],
+    [{ updateRequired: true, mergeability: "conflicting" }, null],
+    [{ updateRequired: true, state: "merged" }, null],
+  ])("tells a required update from a branch that is only behind: %j", (overrides, expected) => {
+    const freshness = resolveBaseFreshness(detail(overrides));
+    if (expected === null) expect(freshness).toBeNull();
+    else expect(freshness).toMatchObject(expected);
+  });
+});
+
 describe("pull request panel context beside a thread", () => {
   const link = (
     number: number,
@@ -909,6 +965,33 @@ describe("the compact row's single action slot", () => {
       ),
     ).toBe("fix");
   });
+
+  it.each([
+    [{}, "update-branch"],
+    [{ checks: [check("pending")] }, "update-branch"],
+    [{ checks: [check("failure")] }, "fix"],
+    [{ updateRequired: false }, "merge"],
+    [{ viewerPermissions: { actions: ["merge", "update-branch"], updateMethods: [] } }, "merge"],
+    [{ viewerPermissions: { actions: ["merge"], updateMethods: ["merge"] } }, "merge"],
+  ] as const)(
+    "puts a required branch update ahead of waiting and merging: %j",
+    (overrides, action) => {
+      const permitted = { actions: ["merge", "update-branch"], updateMethods: ["merge"] };
+      expect(
+        resolveThreadPanelPullRequestAction(
+          openDetail({
+            updateRequired: true,
+            capabilities: {
+              ...permitted,
+              mergeMethods: ["merge"],
+            } as unknown as PullRequestDetailView["capabilities"],
+            viewerPermissions: permitted as unknown as PullRequestDetailView["viewerPermissions"],
+            ...(overrides as Parameters<typeof openDetail>[0]),
+          }),
+        ),
+      ).toBe(action);
+    },
+  );
 });
 
 describe("cached pull request detail", () => {

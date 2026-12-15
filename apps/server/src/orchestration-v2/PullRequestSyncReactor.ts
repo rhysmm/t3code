@@ -1,6 +1,7 @@
 import {
   CommandId,
   isOrchestrationV2WorkActive,
+  isPullRequestMergeabilitySettling,
   type OrchestrationV2TurnItem,
   type PullRequestSummary,
   type ThreadId,
@@ -380,16 +381,13 @@ function snapshotFieldsOf(summary: PullRequestSummary): SnapshotFields {
   };
 }
 
-// GitHub briefly returns unknown after base pushes; other hosts may mean a lasting condition.
 function withKnownMergeability(
   previous: ThreadPullRequestSnapshot | null,
   fields: SnapshotFields,
   provider: PullRequestSummary["provider"],
 ): SnapshotFields {
   if (
-    provider !== "github" ||
-    fields.state !== "open" ||
-    fields.mergeability !== "unknown" ||
+    !isPullRequestMergeabilitySettling({ ...fields, provider }) ||
     previous?.updatedAt !== fields.updatedAt
   )
     return fields;

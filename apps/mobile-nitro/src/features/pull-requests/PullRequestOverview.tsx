@@ -487,6 +487,7 @@ function BranchRow(props: { readonly pr: PullRequestDetail }) {
   const summary = action.busy ? m(msg("Updating…")) : pullRequestBranchSummary(pr, m);
   const clean = pr.mergeability === "mergeable";
   const conflicting = pr.mergeability === "conflicting";
+  const updateRequired = !conflicting && pr.updateRequired === true;
   return (
     <View>
       <CardRow
@@ -498,10 +499,21 @@ function BranchRow(props: { readonly pr: PullRequestDetail }) {
               : m(msg({ context: "git branch" })`Branch`)
         }
         icon={
-          conflicting ? "exclamationmark.triangle" : clean ? "checkmark.circle" : "arrow.branch"
+          conflicting || updateRequired
+            ? "exclamationmark.triangle"
+            : clean
+              ? "checkmark.circle"
+              : "arrow.branch"
         }
-        {...(conflicting ? { tint: theme.danger } : clean ? { tint: theme.online } : {})}
-        {...(conflicting || (clean && pr.baseComparison !== "behind" && !action.busy)
+        {...(conflicting
+          ? { tint: theme.danger }
+          : updateRequired
+            ? { tint: theme.warningForeground }
+            : clean
+              ? { tint: theme.online }
+              : {})}
+        {...(conflicting ||
+        (clean && !updateRequired && pr.baseComparison !== "behind" && !action.busy)
           ? {}
           : { value: summary })}
         menu={methods.length > 0}

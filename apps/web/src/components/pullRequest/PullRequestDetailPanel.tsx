@@ -17,6 +17,7 @@ import {
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
+  isPullRequestMergeabilitySettling,
   type EnvironmentId,
   type PullRequestAction,
   type PullRequestDetail,
@@ -62,6 +63,7 @@ import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import {
+  UPDATE_BRANCH_REBASE_FAILURE_HINT,
   prepareDraftCheckout,
   usePullRequestDefaultMergeMethodResolver,
   writeHandoffToComposer,
@@ -76,7 +78,7 @@ import { useProjects, useServerConfigs } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "~/state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
-import { useLiveRefresh } from "~/hooks/useLiveRefresh";
+import { LIVE_REFRESH_MIN_INTERVAL_MS, useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { pullRequestEnvironment, usePullRequestTurnRefresh } from "~/state/pullRequests";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -130,6 +132,7 @@ import { openOnHostLabel } from "./pullRequestLinkContextMenu";
 import { PullRequestMarkdownContext } from "./PullRequestMarkdown";
 import { pullRequestMarkdownExtensions } from "./pullRequestMarkdown.logic";
 import { PullRequestComposer } from "./PullRequestComposer";
+import { PullRequestMergeStatusRow } from "./PullRequestMergeStatusRow";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
 import { PullRequestTimelineTab } from "./PullRequestTimelineTab";
 import {
@@ -165,6 +168,7 @@ import {
   allowsSinglePullRequestMerge,
   canDeletePullRequestBranch,
   isPullRequestConflicting,
+  requiredPullRequestUpdateMethod,
   resolveBaseFreshness,
   canPostLineComment,
   resolvePullRequestMergeMethod,
@@ -299,10 +303,6 @@ const AUTO_MERGE_LABELS: Record<PullRequestMergeMethod, string> = {
   rebase: msg("Auto-merge (rebase and merge)"),
   "fast-forward": msg("Auto-merge (fast-forward merge)"),
 };
-
-const UPDATE_BRANCH_REBASE_FAILURE_HINT = msg(
-  "The host refused it. A rebase stops at the first commit that does not apply cleanly; updating with a merge commit may still work.",
-);
 
 const TABS: ReadonlyArray<{ value: PullRequestDetailTab; label: string | Msg }> = [
   { value: "summary", label: msg({ context: "pull request tab" })`Summary` },
@@ -865,11 +865,17 @@ export function PullRequestDetailPanel({
   useEffect(() => {
     if (activityRevalidations > 0) revalidateActivity();
   }, [activityRevalidations]);
+  // The host's own answer, not `detail`: that can hold a saved copy, or mergeability from the list.
+  const mergeabilitySettling =
+    detailQuery.data !== null && isPullRequestMergeabilitySettling(detailQuery.data);
   useLiveRefresh(
     () => {
-      detailQuery.refresh();
+      if (!detailQuery.isPending) detailQuery.refresh();
     },
-    { key: `pull-request:${environmentId}:${pullRequestKey}` },
+    {
+      key: `pull-request:${environmentId}:${pullRequestKey}`,
+      ...(mergeabilitySettling ? { intervalMs: LIVE_REFRESH_MIN_INTERVAL_MS } : {}),
+    },
   );
   const invalidate = useAtomCommand(pullRequestEnvironment.invalidate, { reportFailure: false });
   const [isInvalidating, setIsInvalidating] = useState(false);
@@ -1631,6 +1637,8 @@ export function PullRequestDetailPanel({
       ? "pending"
       : latestChecksState;
   const checksStale = checksState !== detailChecksState;
+  const requiredUpdateMethod = stackOwnsMerge ? null : requiredPullRequestUpdateMethod(detail);
+  const canUpdateRequiredBranch = requiredUpdateMethod !== null;
   const primaryAction = detail
     ? resolvePullRequestPrimaryControl({
         state: detail.state,
@@ -1642,6 +1650,7 @@ export function PullRequestDetailPanel({
         canMerge: !stackOwnsMerge && can("merge"),
         canMarkReady: can("ready"),
         canEnableAutoMerge: !stackOwnsMerge && can("enable-auto-merge"),
+        canUpdateRequiredBranch,
       })
     : null;
   const showsDraftToggle =
@@ -1662,7 +1671,9 @@ export function PullRequestDetailPanel({
     !queue &&
     canMergeSinglePullRequest &&
     detail?.state === "open" &&
-    (primaryAction === "enable-auto-merge" || primaryAction === "auto-merge-armed") &&
+    (primaryAction === "enable-auto-merge" ||
+      primaryAction === "auto-merge-armed" ||
+      primaryAction === "update-branch") &&
     can("merge") &&
     !detail.isDraft &&
     !conflicting &&
@@ -1889,6 +1900,7 @@ export function PullRequestDetailPanel({
                 pendingAutoMergeLabel={pendingAutoMergeLabel}
                 selectedMergeMethod={selectedMergeMethod}
                 selectedMergeMethodLabel={selectedMergeMethodLabel}
+                updateMethod={requiredUpdateMethod ?? undefined}
                 statePresentation={statePresentation}
                 pendingAction={pendingAction}
                 perform={perform}
@@ -2430,6 +2442,22 @@ export function PullRequestDetailPanel({
                   {...(attachTarget === null ? {} : { onAddToChat: addCommentToChatStable })}
                   onRefresh={refreshDetail}
                   onRefreshChecks={refreshFromHostStable}
+                  mergeStatus={
+                    detail.state === "open" ? (
+                      <PullRequestMergeStatusRow
+                        baseBranch={detail.baseBranch}
+                        freshness={freshness}
+                        reviewDecision={
+                          detail.reviewDecision === undefined
+                            ? sharedSummary?.reviewDecision
+                            : detail.reviewDecision
+                        }
+                        canUpdate={canUpdateRequiredBranch}
+                        pending={actionPending || mergeBlockedReason !== null}
+                        onUpdate={(method) => void perform("update-branch", undefined, method)}
+                      />
+                    ) : null
+                  }
                 />
               </div>
             ) : null}

@@ -12,6 +12,7 @@ import type {
   PullRequestMergeMethod,
   PullRequestRef,
   PullRequestSummary,
+  PullRequestUpdateMethod,
   ScopedProjectRef,
   ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -53,6 +54,10 @@ import {
 import { pullRequestEntryKey, type EnvironmentPullRequestEntry } from "./pullRequestList.logic";
 
 import { changeRequestTermKind, type ChangeRequestTermKind } from "./changeRequestTerm";
+
+export const UPDATE_BRANCH_REBASE_FAILURE_HINT = msg(
+  "The host refused it. A rebase stops at the first commit that does not apply cleanly; updating with a merge commit may still work.",
+);
 
 export function usePullRequestDefaultMergeMethodResolver(
   environmentId: EnvironmentId,
@@ -261,7 +266,11 @@ export function usePullRequestActionRunner({
   const pendingAction = actionKey === null ? null : (pendingActions.get(actionKey) ?? null);
   const actionPending = pendingAction !== null;
 
-  const perform = async (action: PullRequestAction, method?: PullRequestMergeMethod) => {
+  const perform = async (
+    action: PullRequestAction,
+    method?: PullRequestMergeMethod,
+    updateMethod?: PullRequestUpdateMethod,
+  ) => {
     if (actionKey === null || reference === null || pendingRef.current.has(actionKey)) return;
     pendingRef.current.set(actionKey, action);
     setPendingActions(new Map(pendingRef.current));
@@ -272,6 +281,7 @@ export function usePullRequestActionRunner({
         action,
         ...mergeHeadPin(action, headSha),
         ...(method ? { mergeMethod: method } : resolveMergeMethod ? { resolveMergeMethod } : {}),
+        ...(updateMethod ? { updateMethod } : {}),
       },
     });
     pendingRef.current.delete(actionKey);
@@ -282,7 +292,9 @@ export function usePullRequestActionRunner({
         title: actionFailureLabels(changeRequestTermKind(terminology))[action],
         description: readableFailure(
           squashAtomCommandFailure(result),
-          actionFailureHints(changeRequestTermKind(terminology))[action],
+          updateMethod === "rebase"
+            ? m(UPDATE_BRANCH_REBASE_FAILURE_HINT)
+            : actionFailureHints(changeRequestTermKind(terminology))[action],
         ),
       });
       onFailure?.(action);

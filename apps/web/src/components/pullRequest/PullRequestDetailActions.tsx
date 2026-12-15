@@ -13,6 +13,7 @@ import {
   GitBranchIcon,
   MessageSquareIcon,
   PlayIcon,
+  RefreshCwIcon,
 } from "lucide-react";
 import { msg, Select, select, T, useGT } from "gt-react";
 import { useState, type ReactNode } from "react";
@@ -226,6 +227,7 @@ export function PullRequestPrimaryAction({
   pendingAutoMergeLabel,
   selectedMergeMethod,
   selectedMergeMethodLabel,
+  updateMethod,
   statePresentation,
   pendingAction,
   perform,
@@ -239,6 +241,7 @@ export function PullRequestPrimaryAction({
   pendingAutoMergeLabel: string;
   selectedMergeMethod: PullRequestMergeMethod;
   selectedMergeMethodLabel: string;
+  updateMethod: PullRequestUpdateMethod | undefined;
   statePresentation: ReturnType<typeof resolvePullRequestState> | null;
   pendingAction: PullRequestAction | null;
   perform: PerformPullRequestAction;
@@ -247,6 +250,12 @@ export function PullRequestPrimaryAction({
   const gt = useGT();
   const inlineConfirm = useInlineActionConfirm(pullRequestKey);
   const actionPending = pendingAction !== null;
+  const updateLabel =
+    pendingAction === "update-branch"
+      ? gt`Updating...`
+      : updateMethod === "rebase"
+        ? gt`Update with rebase`
+        : gt`Update branch`;
   return (
     <>
       {autoMergeArmed && primaryAction !== "auto-merge-armed" ? (
@@ -285,6 +294,28 @@ export function PullRequestPrimaryAction({
               <T>Ready for review</T>
             </>
           }
+        />
+      ) : primaryAction === "update-branch" ? (
+        <SharedTooltipTrigger
+          render={
+            <span className="inline-flex shrink-0">
+              <Button
+                size="xs"
+                variant="default"
+                disabled={actionPending}
+                aria-disabled={mergeBlockedReason !== null || undefined}
+                aria-description={mergeBlockedReason ?? undefined}
+                {...(mergeBlockedReason === null
+                  ? { onClick: () => void perform("update-branch", undefined, updateMethod) }
+                  : {})}
+                aria-label={updateLabel}
+              >
+                <RefreshCwIcon aria-hidden className="size-3.5" />
+                <span className="@max-[30rem]/pr-header:hidden">{updateLabel}</span>
+              </Button>
+            </span>
+          }
+          label={mergeBlockedReason ?? updateLabel}
         />
       ) : primaryAction === "enable-auto-merge" ? (
         <SharedTooltipTrigger

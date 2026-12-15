@@ -15,16 +15,17 @@ import {
 import { reviewGuideState, stopFilePaths } from "@t3tools/client-runtime/review-guide-tour";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type {
-  PullRequestActivity,
-  PullRequestComment,
-  PullRequestCommit,
-  PullRequestConversationThread,
-  PullRequestDetail,
-  PullRequestListEntry,
-  PullRequestReviewGuideStop,
-  PullRequestStack,
-  PullRequestSummary,
+import {
+  isPullRequestMergeabilitySettling,
+  type PullRequestActivity,
+  type PullRequestComment,
+  type PullRequestCommit,
+  type PullRequestConversationThread,
+  type PullRequestDetail,
+  type PullRequestListEntry,
+  type PullRequestReviewGuideStop,
+  type PullRequestStack,
+  type PullRequestSummary,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import {
@@ -603,6 +604,8 @@ function useMaintainerEdits(
   };
 }
 
+const SETTLING_REFRESH_INTERVAL_MS = 10_000;
+
 export function PullRequestScreen() {
   const theme = useTheme();
   const m = useMessages();
@@ -680,6 +683,21 @@ export function PullRequestScreen() {
     const timer = setInterval(() => appAtomRegistry.refresh(checksAtom), pollMs);
     return () => clearInterval(timer);
   }, [pollChecks, pollMs, target]);
+
+  const settling =
+    connected &&
+    !detailResult.waiting &&
+    baseDetail !== null &&
+    isPullRequestMergeabilitySettling(baseDetail);
+  useEffect(() => {
+    if (!settling) return;
+    const detailAtom = pullRequests.detail(target);
+    const timer = setInterval(
+      () => appAtomRegistry.refresh(detailAtom),
+      SETTLING_REFRESH_INTERVAL_MS,
+    );
+    return () => clearInterval(timer);
+  }, [settling, target]);
 
   const detailError =
     detailResult._tag === "Failure" && baseDetail === null

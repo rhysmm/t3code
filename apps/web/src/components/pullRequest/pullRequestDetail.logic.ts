@@ -94,6 +94,7 @@ export function resolvePullRequestMergeMethod(
 type PullRequestPrimaryControl =
   | "resolve"
   | "ready"
+  | "update-branch"
   | "merge"
   | "enable-auto-merge"
   | "auto-merge-armed"
@@ -111,11 +112,14 @@ export function resolvePullRequestPrimaryControl(input: {
   readonly canMerge: boolean;
   readonly canMarkReady: boolean;
   readonly canEnableAutoMerge: boolean;
+  readonly canUpdateRequiredBranch: boolean;
 }): PullRequestPrimaryControl {
   if (input.state === "merged") return "merged";
   if (input.state === "closed") return "closed";
   if (input.mergeability === "conflicting") return "resolve";
   if (input.isDraft) return input.canMarkReady ? "ready" : null;
+  // GitHub's auto-merge never updates the branch, so an armed pull request waits on this too.
+  if (input.canUpdateRequiredBranch) return "update-branch";
   if (input.autoMergeEnabled) return "auto-merge-armed";
   if (!input.hasMergeMethod) return null;
   if (
@@ -311,6 +315,18 @@ function canPerformPullRequestAction(
   );
 }
 
+/** How this viewer can make the update the host requires before merging; null when there is none. */
+export function requiredPullRequestUpdateMethod(
+  detail:
+    | (Pick<PullRequestActionableDetail, "capabilities" | "viewerPermissions"> &
+        Parameters<typeof resolveBaseFreshness>[0])
+    | null,
+): PullRequestUpdateMethod | null {
+  if (detail === null || !canPerformPullRequestAction(detail, "update-branch")) return null;
+  const freshness = resolveBaseFreshness(detail);
+  return freshness?.required === true ? (freshness.methods[0] ?? null) : null;
+}
+
 export function isPullRequestConflicting(
   detail: Pick<PullRequestActionableDetail, "state" | "mergeability"> | null,
 ): boolean {
@@ -374,10 +390,12 @@ export function groupPullRequestChecks(checks: ReadonlyArray<PullRequestCheck>) 
   };
 }
 
-type ThreadPanelPullRequestAction = "resolve" | "ready" | "fix" | "merge";
+type ThreadPanelPullRequestAction = "resolve" | "ready" | "fix" | "update-branch" | "merge";
 
 export function resolveThreadPanelPullRequestAction(
-  detail: (PullRequestActionableDetail & Pick<PullRequestDetail, "checks">) | null,
+  detail:
+    | (PullRequestActionableDetail & Pick<PullRequestDetail, "checks" | "updateRequired">)
+    | null,
 ): ThreadPanelPullRequestAction | null {
   if (detail === null || detail.state !== "open") return null;
   if (isPullRequestConflicting(detail)) return "resolve";
@@ -386,6 +404,7 @@ export function resolveThreadPanelPullRequestAction(
   }
   const checks = classifyPullRequestChecks(detail.checks);
   if (checks === "failing") return "fix";
+  if (requiredPullRequestUpdateMethod(detail) !== null) return "update-branch";
   if (checks === "pending") return null;
   return canPerformPullRequestAction(detail, "merge") &&
     allowedPullRequestMergeMethods(detail).length > 0
@@ -1650,27 +1669,38 @@ export function checkoutFailureDescription(failure: unknown): string {
   );
 }
 
+export interface PullRequestBaseFreshness {
+  /** Null where the host gave no count. */
+  readonly behindBy: number | null;
+  readonly methods: ReadonlyArray<PullRequestUpdateMethod>;
+  /** The host refuses to merge until the branch is updated. */
+  readonly required: boolean;
+}
+
 export function resolveBaseFreshness(detail: {
   readonly state: PullRequestState;
   readonly mergeability: PullRequestMergeability;
   readonly baseComparison?: PullRequestBaseComparison | undefined;
   readonly behindBy?: number | undefined;
+  readonly updateRequired?: boolean | undefined;
   readonly capabilities: {
     readonly updateMethods?: ReadonlyArray<PullRequestUpdateMethod> | undefined;
   };
   readonly viewerPermissions: {
     readonly updateMethods?: ReadonlyArray<PullRequestUpdateMethod> | undefined;
   };
-}): {
-  readonly behindBy: number | null;
-  readonly methods: ReadonlyArray<PullRequestUpdateMethod>;
-} | null {
-  if (detail.state !== "open" || detail.baseComparison !== "behind") return null;
-  if (detail.mergeability !== "mergeable") return null;
+}): PullRequestBaseFreshness | null {
+  if (detail.state !== "open" || detail.mergeability === "conflicting") return null;
+  const required = detail.updateRequired === true;
+  if (!required && (detail.baseComparison !== "behind" || detail.mergeability !== "mergeable")) {
+    return null;
+  }
   const offered = detail.capabilities.updateMethods ?? [];
   const allowed = detail.viewerPermissions.updateMethods ?? [];
   return {
-    behindBy: detail.behindBy ?? null,
+    // A required update with a count of zero is a count the host has not caught up on.
+    behindBy: detail.behindBy || null,
+    required,
     methods: offered.filter((method) => allowed.includes(method)),
   };
 }

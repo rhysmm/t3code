@@ -76,6 +76,19 @@ export type PullRequestChecksState = typeof PullRequestChecksState.Type;
 export const PullRequestMergeability = Schema.Literals(["mergeable", "conflicting", "unknown"]);
 export type PullRequestMergeability = typeof PullRequestMergeability.Type;
 
+/**
+ * GitHub works out whether an open pull request merges only once asked, so its first answer, and
+ * the first after a base push, is often unknown for a few seconds. Elsewhere unknown can last.
+ */
+export const isPullRequestMergeabilitySettling = (pullRequest: {
+  readonly provider: SourceControlProviderKind;
+  readonly state: PullRequestState;
+  readonly mergeability?: PullRequestMergeability | undefined;
+}): boolean =>
+  pullRequest.provider === "github" &&
+  pullRequest.state === "open" &&
+  pullRequest.mergeability === "unknown";
+
 /** `fast-forward` refuses unless the head contains the base, where `rebase` rewrites the branch onto it. */
 export const PullRequestMergeMethod = Schema.Literals([
   "merge",
@@ -711,7 +724,11 @@ export const PullRequestDetail = Schema.Struct({
   state: PullRequestState,
   isDraft: Schema.Boolean,
   mergeability: PullRequestMergeability,
+  /** Wakes agents watching the pull request, so GitHub reports only `updateRequired`. */
   rebaseRequired: Schema.optional(Schema.Boolean),
+  /** The host refuses to merge until the head contains the base. Absent where it does not say. */
+  updateRequired: Schema.optional(Schema.Boolean),
+  reviewDecision: Schema.optional(Schema.NullOr(PullRequestReviewDecision)),
   additions: NonNegativeInt,
   deletions: NonNegativeInt,
   changedFiles: NonNegativeInt,

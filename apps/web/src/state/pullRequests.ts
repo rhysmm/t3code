@@ -142,6 +142,14 @@ export function pullRequestObservationReference(
   return host === null || reference.host !== undefined ? reference : { ...reference, host };
 }
 
+/** Leaves out the review decision: the list's also counts reviews GitHub's own decision ignores. */
+export function pullRequestDetailToSummary({
+  reviewDecision: _reviewDecision,
+  ...detail
+}: PullRequestDetail): PullRequestSummary {
+  return { ...detail, checksState: pullRequestChecksState(detail.checks) };
+}
+
 function pullRequestSummaryKey(environmentId: EnvironmentId, reference: PullRequestRef): string {
   return JSON.stringify([
     environmentId,
@@ -529,7 +537,7 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
       observePullRequestSummary(
         registry,
         checkoutObservationKey(registry, environmentId, input),
-        { ...detail, checksState: pullRequestChecksState(detail.checks) },
+        pullRequestDetailToSummary(detail),
         at,
       );
     }),

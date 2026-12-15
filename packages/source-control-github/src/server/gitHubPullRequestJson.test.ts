@@ -433,6 +433,20 @@ describe("pull request detail decoding", () => {
     },
   );
 
+  it.each([
+    [{ mergeStateStatus: "BEHIND" }, true],
+    [{ mergeStateStatus: "BEHIND", state: "CLOSED" }, false],
+    [{ mergeStateStatus: "BLOCKED" }, false],
+    [{ mergeStateStatus: "CLEAN" }, false],
+    [{ mergeStateStatus: "UNKNOWN" }, undefined],
+    [{ mergeStateStatus: "BEHIND", isInMergeQueue: true }, false],
+    [{ mergeStateStatus: "UNKNOWN", isInMergeQueue: true }, false],
+  ])("reads whether GitHub requires the branch to be updated first: %j", (overrides, required) => {
+    const detail = detailOf([], { ...overrides, reviewDecision: "REVIEW_REQUIRED" });
+    expect(detail.updateRequired).toBe(required);
+    expect(detail.reviewDecision).toBe("review-required");
+  });
+
   const detailJson = JSON.stringify({
     comments: [{ id: "c1", body: "second", createdAt: "2026-07-04T00:00:00Z" }],
     reviews: [

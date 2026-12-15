@@ -23562,5 +23562,24 @@
   "3fdb7260a7ff62eb": ["Uhrzeit ", ["number"], " entfernen"],
   "dd27f19ebbf46995": "Jetzt kommentieren",
   "90765b75413fd896": "Nur zu bestimmten Zeiten",
-  "b87195031033b18a": "Ausführungstage"
+  "b87195031033b18a": "Ausführungstage",
+  "9a4c345abeb9fb4d": "Der Branch muss vor dem Mergen aktualisiert werden.",
+  "9bc366e3c342ac88": "Der Branch muss vor dem Mergen aktualisiert werden.",
+  "d1587e189544fa51": "Merge-Status",
+  "af61fb0892686157": ["Aktualisierung erforderlich: hinter ", ["baseBranch"]],
+  "8b3f496610dc944a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Aktualisierung erforderlich: ", ["formatted"], " Commit hinter ", ["baseBranch"]],
+        "other": [
+          "Aktualisierung erforderlich: ",
+          ["formatted"],
+          " Commits hinter ",
+          ["baseBranch"]
+        ]
+      }
+    ]
+  ]
 }

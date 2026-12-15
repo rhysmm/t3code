@@ -67,6 +67,7 @@ it.each(["merge", "enable-auto-merge"] as const)(
         pendingAutoMergeLabel="Auto-merge (squash)"
         selectedMergeMethod="squash"
         selectedMergeMethodLabel="Squash and merge"
+        updateMethod={undefined}
         statePresentation={null}
         pendingAction={null}
         perform={perform}

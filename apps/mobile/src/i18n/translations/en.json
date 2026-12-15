@@ -13945,5 +13945,16 @@
   "90765b75413fd896": "Only during specific hours",
   "c2db04a441bb87fb": "Search teams in the GitHub organizations this list covers.",
   "a9c509a184c4c09f": "Filter worktrees by branch",
-  "2a964eff21e9df41": "Couldn't load GitHub team members."
+  "2a964eff21e9df41": "Couldn't load GitHub team members.",
+  "0bfd3b6ce05ee209": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Update required, ", ["count"], " behind"],
+        "other": ["Update required, ", ["count"], " behind"]
+      }
+    ]
+  ],
+  "8811caaa761dedf6": "Update required"
 }

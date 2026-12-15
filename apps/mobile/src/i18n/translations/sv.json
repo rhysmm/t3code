@@ -14026,5 +14026,16 @@
   "90765b75413fd896": "Endast under vissa tider",
   "c2db04a441bb87fb": "Sök efter team i GitHub-organisationerna som ingår i listan.",
   "a9c509a184c4c09f": "Filtrera arbetsträd efter gren",
-  "2a964eff21e9df41": "Det gick inte att läsa in GitHub-teamets medlemmar."
+  "2a964eff21e9df41": "Det gick inte att läsa in GitHub-teamets medlemmar.",
+  "0bfd3b6ce05ee209": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Uppdatering krävs, ", ["count"], " efter"],
+        "other": ["Uppdatering krävs, ", ["count"], " efter"]
+      }
+    ]
+  ],
+  "8811caaa761dedf6": "Uppdatering krävs"
 }

@@ -14172,5 +14172,16 @@
   "90765b75413fd896": "Solo durante ciertas horas",
   "c2db04a441bb87fb": "Busca equipos en las organizaciones de GitHub de los repositorios de esta lista.",
   "a9c509a184c4c09f": "Filtrar árboles de trabajo por rama",
-  "2a964eff21e9df41": "No se pudieron cargar los miembros del equipo de GitHub."
+  "2a964eff21e9df41": "No se pudieron cargar los miembros del equipo de GitHub.",
+  "0bfd3b6ce05ee209": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Actualización necesaria, ", ["count"], " por detrás"],
+        "other": ["Actualización necesaria, ", ["count"], " por detrás"]
+      }
+    ]
+  ],
+  "8811caaa761dedf6": "Actualización necesaria"
 }

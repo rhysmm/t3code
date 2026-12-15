@@ -275,10 +275,19 @@ export function pullRequestReviewSummary(
 
 /** apps/mobile's pullRequestBranchSummary: the branch row's trailing value. */
 export function pullRequestBranchSummary(
-  pr: Pick<PullRequestDetail, "mergeability" | "baseComparison" | "behindBy" | "baseBranch">,
+  pr: Pick<
+    PullRequestDetail,
+    "mergeability" | "baseComparison" | "behindBy" | "baseBranch" | "updateRequired"
+  >,
   resolve: MessageResolver,
 ) {
   if (pr.mergeability === "conflicting") return resolve(msg("Has conflicts"));
+  if (pr.updateRequired)
+    return pr.behindBy
+      ? resolve(
+          msg`${plural({ count: pr.behindBy }, { one: part`Update required, ${{ count: pr.behindBy }} behind`, other: part`Update required, ${{ count: pr.behindBy }} behind` })}`,
+        )
+      : resolve(msg({ context: "pull request branch" })`Update required`);
   if (pr.baseComparison === "behind")
     return pr.behindBy == null
       ? resolve(msg`behind ${{ branch: pr.baseBranch }}`)

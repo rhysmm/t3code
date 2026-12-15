@@ -25134,5 +25134,21 @@
   "3fdb7260a7ff62eb": ["Usuń godzinę ", ["number"]],
   "dd27f19ebbf46995": "Skomentuj teraz",
   "90765b75413fd896": "Tylko w określonych godzinach",
-  "b87195031033b18a": "Dni uruchamiania"
+  "b87195031033b18a": "Dni uruchamiania",
+  "9a4c345abeb9fb4d": "Gałąź trzeba zaktualizować przed scaleniem.",
+  "9bc366e3c342ac88": "Gałąź trzeba zaktualizować przed scaleniem.",
+  "d1587e189544fa51": "Stan scalania",
+  "af61fb0892686157": ["Wymagana aktualizacja: gałąź jest za ", ["baseBranch"]],
+  "8b3f496610dc944a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Wymagana aktualizacja: ", ["formatted"], " commit za ", ["baseBranch"]],
+        "few": ["Wymagana aktualizacja: ", ["formatted"], " commity za ", ["baseBranch"]],
+        "many": ["Wymagana aktualizacja: ", ["formatted"], " commitów za ", ["baseBranch"]],
+        "other": ["Wymagana aktualizacja: ", ["formatted"], " commita za ", ["baseBranch"]]
+      }
+    ]
+  ]
 }

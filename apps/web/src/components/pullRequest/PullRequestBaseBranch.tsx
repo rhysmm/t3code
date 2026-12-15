@@ -5,16 +5,12 @@ import { useState, type ReactNode } from "react";
 
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
-import { Button } from "../ui/button";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import type { PullRequestBaseFreshness } from "./pullRequestDetail.logic";
 import { PullRequestGlyph } from "./pullRequestIcons";
-
-interface BaseFreshness {
-  readonly behindBy: number | null;
-  readonly methods: ReadonlyArray<PullRequestUpdateMethod>;
-}
+import { PullRequestUpdateBranchButtons } from "./PullRequestUpdateBranchButtons";
 
 function PullRequestBaseFreshnessWarning({
   baseBranch,
@@ -27,7 +23,7 @@ function PullRequestBaseFreshnessWarning({
   children,
 }: {
   readonly baseBranch: string;
-  readonly freshness: BaseFreshness;
+  readonly freshness: PullRequestBaseFreshness;
   readonly pending: boolean;
   readonly onUpdate: (method: PullRequestUpdateMethod) => void;
   readonly hidden: boolean;
@@ -72,22 +68,19 @@ function PullRequestBaseFreshnessWarning({
       <PopoverPopup align="start" side="bottom" className="max-w-80" padding="compact">
         <p className="text-xs text-foreground">{summary}</p>
         <p className="mt-0.5 text-xs text-muted-foreground">
-          <T>Changes can be cleanly merged.</T>
+          {freshness.required ? (
+            <T>The branch must be updated before merging.</T>
+          ) : (
+            <T>Changes can be cleanly merged.</T>
+          )}
         </p>
         {freshness.methods.length > 0 ? (
           <span className="mt-2 flex flex-wrap items-center gap-1.5">
-            {freshness.methods.map((method) => (
-              <Button
-                key={method}
-                size="xs"
-                variant="outline"
-                disabled={pending}
-                onClick={() => onUpdate(method)}
-              >
-                <PullRequestGlyph.merged aria-hidden className="size-3" />
-                {method === "rebase" ? gt`Update with rebase` : gt`Update branch`}
-              </Button>
-            ))}
+            <PullRequestUpdateBranchButtons
+              methods={freshness.methods}
+              pending={pending}
+              onUpdate={onUpdate}
+            />
           </span>
         ) : null}
       </PopoverPopup>
@@ -106,7 +99,7 @@ export function PullRequestBaseBranch({
   iconClassName,
 }: {
   readonly baseBranch: string;
-  readonly freshness: BaseFreshness | null;
+  readonly freshness: PullRequestBaseFreshness | null;
   readonly stacked: boolean;
   readonly pending: boolean;
   readonly onUpdate: (method: PullRequestUpdateMethod) => void;

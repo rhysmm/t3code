@@ -23500,5 +23500,19 @@
   "3fdb7260a7ff62eb": ["Remover horário ", ["number"]],
   "dd27f19ebbf46995": "Comentar agora",
   "90765b75413fd896": "Somente em horários específicos",
-  "b87195031033b18a": "Dias de execução"
+  "b87195031033b18a": "Dias de execução",
+  "9a4c345abeb9fb4d": "O branch precisa ser atualizado antes da mesclagem.",
+  "9bc366e3c342ac88": "O branch precisa ser atualizado antes da mesclagem.",
+  "d1587e189544fa51": "Status da mesclagem",
+  "af61fb0892686157": ["Atualização necessária: atrás de ", ["baseBranch"]],
+  "8b3f496610dc944a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Atualização necessária: ", ["formatted"], " commit atrás de ", ["baseBranch"]],
+        "other": ["Atualização necessária: ", ["formatted"], " commits atrás de ", ["baseBranch"]]
+      }
+    ]
+  ]
 }

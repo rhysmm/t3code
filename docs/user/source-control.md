@@ -51,6 +51,7 @@ while the viewer is open. To review a detached worktree, add its folder as a pro
   - Enable **Remove agent credits when merging** in **Settings → Source control & issues** to strip recognized agent co-author/generated-by trailers on GitHub merge/squash commits (keeps human co-authors).
   - Hold `Shift` in the GitHub PR list (web/desktop) to drag-close multiple PRs (`Esc` cancels).
   - GitHub, GitLab, and Azure DevOps support auto-merge; GitHub also supports approving fork workflows and opening revert PRs.
+  - When GitHub or GitLab requires a branch to be updated before merging, the PR says so and offers the update. GitHub's auto-merge does not update the branch for you.
   - Azure DevOps comments must be edited on the host site; Bitbucket cannot reopen declined PRs.
 
 ### Review guides (beta)

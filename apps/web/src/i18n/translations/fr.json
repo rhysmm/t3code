@@ -23599,5 +23599,24 @@
   "3fdb7260a7ff62eb": ["Supprimer l’heure ", ["number"]],
   "dd27f19ebbf46995": "Commenter maintenant",
   "90765b75413fd896": "Seulement sur une plage horaire",
-  "b87195031033b18a": "Jours d’exécution"
+  "b87195031033b18a": "Jours d’exécution",
+  "9a4c345abeb9fb4d": "La branche doit être mise à jour avant la fusion.",
+  "9bc366e3c342ac88": "La branche doit être mise à jour avant la fusion.",
+  "d1587e189544fa51": "État de fusion",
+  "af61fb0892686157": ["Mise à jour requise : en retard sur ", ["baseBranch"]],
+  "8b3f496610dc944a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mise à jour requise : ", ["formatted"], " commit de retard sur ", ["baseBranch"]],
+        "other": [
+          "Mise à jour requise : ",
+          ["formatted"],
+          " commits de retard sur ",
+          ["baseBranch"]
+        ]
+      }
+    ]
+  ]
 }

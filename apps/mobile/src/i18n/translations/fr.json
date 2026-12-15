@@ -14213,5 +14213,16 @@
   "90765b75413fd896": "Seulement sur une plage horaire",
   "c2db04a441bb87fb": "Recherchez des équipes dans les organisations GitHub des dépôts de cette liste.",
   "a9c509a184c4c09f": "Filtrer les arbres de travail par branche",
-  "2a964eff21e9df41": "Impossible de charger les membres de l’équipe GitHub."
+  "2a964eff21e9df41": "Impossible de charger les membres de l’équipe GitHub.",
+  "0bfd3b6ce05ee209": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mise à jour requise, ", ["count"], " en retard"],
+        "other": ["Mise à jour requise, ", ["count"], " en retard"]
+      }
+    ]
+  ],
+  "8811caaa761dedf6": "Mise à jour requise"
 }

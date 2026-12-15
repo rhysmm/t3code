@@ -14206,5 +14206,16 @@
   "90765b75413fd896": "Nur zu bestimmten Zeiten",
   "c2db04a441bb87fb": "Suche nach Teams in den GitHub-Organisationen der angezeigten Repositorys.",
   "a9c509a184c4c09f": "Arbeitsbäume nach Branch filtern",
-  "2a964eff21e9df41": "GitHub-Teammitglieder konnten nicht geladen werden."
+  "2a964eff21e9df41": "GitHub-Teammitglieder konnten nicht geladen werden.",
+  "0bfd3b6ce05ee209": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Aktualisierung erforderlich, ", ["count"], " zurück"],
+        "other": ["Aktualisierung erforderlich, ", ["count"], " zurück"]
+      }
+    ]
+  ],
+  "8811caaa761dedf6": "Update erforderlich"
 }

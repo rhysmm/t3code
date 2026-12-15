@@ -20,6 +20,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import {
   PullRequestOperationError,
   PullRequestUnavailableError,
+  isPullRequestMergeabilitySettling,
   resolvePullRequestAuthorLogins,
   type OrchestrationProjectShell,
   type ProjectId,
@@ -138,6 +139,7 @@ const FILTERED_LIST_READS = 5;
 const LIST_CACHE_TTL = Duration.seconds(30);
 const DETAIL_CACHE_TTL = Duration.seconds(60);
 const MERGED_DETAIL_CACHE_TTL = Duration.minutes(10);
+const SETTLING_DETAIL_CACHE_TTL = Duration.seconds(5);
 const detailTimeToLive = (state: PullRequestState | undefined) =>
   state === "merged" ? MERGED_DETAIL_CACHE_TTL : DETAIL_CACHE_TTL;
 const CHECKS_CACHE_TTL = Duration.seconds(15);
@@ -2326,6 +2328,12 @@ export const make = Effect.gen(function* () {
             ...(changeRequest.rebaseRequired === undefined
               ? {}
               : { rebaseRequired: changeRequest.rebaseRequired }),
+            ...(changeRequest.updateRequired === undefined
+              ? {}
+              : { updateRequired: changeRequest.updateRequired }),
+            ...(changeRequest.reviewDecision === undefined
+              ? {}
+              : { reviewDecision: changeRequest.reviewDecision }),
             additions: changeRequest.additions,
             deletions: changeRequest.deletions,
             changedFiles: changeRequest.changedFiles,
@@ -3926,11 +3934,37 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  // The head each pull request last needed an update at. Only a new head catches up with the base,
+  // so an answer GitHub is still working out must not withdraw the requirement.
+  const updateRequiredHeads = new Map<string, string>();
+  const withKnownUpdateRequired = (
+    ref: PullRequestRef,
+    detail: PullRequestDetail,
+  ): PullRequestDetail => {
+    const scope = refScope(ref);
+    const head = updateRequiredHeads.get(scope);
+    if (isPullRequestMergeabilitySettling(detail) && detail.updateRequired === undefined) {
+      return head !== undefined && head === detail.headSha
+        ? { ...detail, updateRequired: true }
+        : detail;
+    }
+    updateRequiredHeads.delete(scope);
+    if (detail.updateRequired === true && detail.headSha !== undefined) {
+      if (updateRequiredHeads.size >= REF_EPOCH_CAPACITY) {
+        const oldest = updateRequiredHeads.keys().next().value;
+        if (oldest !== undefined) updateRequiredHeads.delete(oldest);
+      }
+      updateRequiredHeads.set(scope, detail.headSha);
+    }
+    return detail;
+  };
+
   const detailCache = yield* Cache.makeWith(
     (key: string) => {
       const statsKey = statsCacheKey(key);
       const ref = refOfCacheKey(key);
       return detailUncached(ref).pipe(
+        Effect.map((value) => withKnownUpdateRequired(ref, value)),
         Effect.tap(
           Effect.fn("PullRequestService.recordDetailStats")(function* (value: PullRequestDetail) {
             // GitHub and Azure detail include the same checks; the checks TTL counts from their observation.
@@ -3969,14 +4003,19 @@ export const make = Effect.gen(function* () {
     {
       capacity: DETAIL_CACHE_CAPACITY,
       timeToLive: (exit) =>
-        Exit.isSuccess(exit) ? detailTimeToLive(exit.value.state) : Duration.zero,
+        !Exit.isSuccess(exit)
+          ? Duration.zero
+          : isPullRequestMergeabilitySettling(exit.value)
+            ? SETTLING_DETAIL_CACHE_TTL
+            : detailTimeToLive(exit.value.state),
     },
   );
   const summaryFromDetail = (
     detail: PullRequestDetail,
     previous: PullRequestSummary | undefined,
   ): PullRequestSummary => ({
-    // Detail does not carry review/check summaries. Keep the last summary observation.
+    // Detail's review decision can omit what reviews imply, and it carries no check rollup.
+    // Keep the last summary observation of both.
     ...previous,
     provider: detail.provider,
     projectId: detail.projectId,
@@ -4085,8 +4124,13 @@ export const make = Effect.gen(function* () {
         );
       }),
     );
-    return input.allowStale === false
-      ? read.pipe(Effect.tap((value) => lastGoodDetail.record(key, value)))
+    if (input.allowStale === false) {
+      return read.pipe(Effect.tap((value) => lastGoodDetail.record(key, value)));
+    }
+    const held = lastGoodDetail.peek(key);
+    // Serving a settling answer first would put the finished one a whole poll behind.
+    return held !== undefined && isPullRequestMergeabilitySettling(held)
+      ? lastGoodDetail.read(key, read)
       : lastGoodDetail.serveHeld(key, read);
   };
 
