@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- createRequire finds the shipped language server scripts on disk.
 import * as NodeModule from "node:module";
 
 import {

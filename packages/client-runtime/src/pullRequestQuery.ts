@@ -29,6 +29,7 @@ const IGNORED_QUALIFIERS = new Set(
 // `\"` escapes a quote unless a space, comma or the end follows: then it closes after a literal `\`.
 const QUOTED = String.raw`"((?:[^"\\]|\\"(?![\s,]|$)|\\)*)"`;
 const QUERY_TOKEN = new RegExp(String.raw`(?:[^\s"]|${QUOTED})+`, "g");
+const QUOTED_PHRASE = new RegExp(String.raw`^${QUOTED}$`);
 const QUOTED_OR_STRAY_QUOTE = new RegExp(String.raw`${QUOTED}|"`, "g");
 const LIST_ITEM = new RegExp(String.raw`(?:[^,"]|${QUOTED})+`, "g");
 const MAX_QUALIFIER_VALUES = 10;
@@ -141,7 +142,9 @@ export function parsePullRequestQuery(raw: string): {
           continue;
         }
     }
-    text.push(token);
+    // Hosts search the text as words or quote it whole, so a phrase's own quotes would be searched.
+    const words = QUOTED_PHRASE.test(token) ? qualifierValue(token) : token;
+    if (words.length > 0) text.push(words);
   }
   const selectedAuthors = [...authors.values()];
   const firstAuthor = selectedAuthors[0];
@@ -267,18 +270,19 @@ export function pullRequestMenuFilters(
 
 /**
  * Picking another menu value takes the matching typed qualifier out of the query: left in, it
- * would keep outranking whatever the menu stores.
+ * would keep outranking whatever the menu stores. A reset clears both typed and stored filters.
  */
 export function applyPullRequestFilterChange(
   query: string,
   menuFilters: PullRequestListFilters,
   next: PullRequestListFilters,
+  reset = false,
 ) {
   const typed = parsePullRequestQuery(query).filters;
   const shown = pullRequestMenuFilters(typed, menuFilters);
   const authorChanged = pullRequestAuthorScopeKey(next) !== pullRequestAuthorScopeKey(shown);
   const changed = (key: MenuQualifier) =>
-    key === "author" ? authorChanged : next[key] !== shown[key];
+    reset || (key === "author" ? authorChanged : next[key] !== shown[key]);
   const hasTyped = (key: MenuQualifier, filters: PullRequestListFilters) =>
     key === "author" ? hasAuthorFilter(filters) : filters[key] !== undefined;
   const replaced = MENU_QUALIFIERS.filter((key) => hasTyped(key, typed) && changed(key));
@@ -287,24 +291,22 @@ export function applyPullRequestFilterChange(
     return replaced.some((key) => hasTyped(key, filters));
   };
   const { author: _author, authors: _authors, authorTeam: _team, ...otherFilters } = next;
+  const cuts = [...query.matchAll(QUERY_TOKEN)].filter((match) => removes(match[0]));
   return {
     // Cut by source span so text the tokenizer skips, like an unclosed quote, stays as typed.
     query:
-      replaced.length === 0
+      cuts.length === 0
         ? query
-        : [...query.matchAll(QUERY_TOKEN)]
+        : cuts
             .reduceRight(
               (rest, match) =>
-                removes(match[0])
-                  ? rest.slice(0, match.index) +
-                    rest.slice(match.index + match[0].length).trimStart()
-                  : rest,
+                rest.slice(0, match.index) + rest.slice(match.index + match[0].length).trimStart(),
               query,
             )
             .trim(),
     filters: {
       ...otherFilters,
-      ...authorFilters(authorChanged ? next : menuFilters),
+      ...authorFilters(changed("author") ? next : menuFilters),
       draft: changed("draft") ? next.draft : menuFilters.draft,
       review: changed("review") ? next.review : menuFilters.review,
       checks: changed("checks") ? next.checks : menuFilters.checks,

@@ -17,15 +17,18 @@ import {
   CircleCheckIcon,
   CircleIcon,
 } from "lucide-react";
-import { T, useGT, plural, part } from "gt-react";
+import { msg, T, useGT, plural, part } from "gt-react";
 import { type ReactNode, useState, useSyncExternalStore } from "react";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 
 import { RelativeTime } from "~/components/RelativeTime";
+import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
+import { markdownProseDirection } from "~/textDirection";
 
 import { DiffCommentAnnotation } from "../diffs/DiffCommentAnnotation";
 import { Button } from "../ui/button";
+import { toastManager } from "../ui/toast";
 import { PullRequestEditButton } from "./PullRequestEditButton";
 import { PullRequestThreadReply } from "./PullRequestThreadReply";
 import {
@@ -57,6 +60,13 @@ const subscribeConversationDrafts = (listener: () => void) => {
 
 const CARD_CLASS =
   "mx-3 my-2 rounded-xl border border-border/70 bg-background p-3 text-sm shadow-sm";
+
+export function explainUnanchoredReviewSelection() {
+  toastManager.add({
+    type: "info",
+    title: m(msg("Comments must be anchored to a line within the diff.")),
+  });
+}
 
 export function toViewerSide(side: PullRequestDiffSide) {
   return side === "left" ? ("deletions" as const) : ("additions" as const);
@@ -134,7 +144,12 @@ export function PendingReviewCommentCard({
         </div>
       </div>
       {editText === undefined ? (
-        <p className="mt-2 whitespace-pre-wrap leading-relaxed">{comment.body}</p>
+        <p
+          className="mt-2 whitespace-pre-wrap leading-relaxed"
+          dir={markdownProseDirection(comment.body)}
+        >
+          {comment.body}
+        </p>
       ) : (
         <div className="-mx-3 -mb-2">
           <DiffCommentAnnotation

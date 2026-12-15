@@ -43,6 +43,17 @@ describe("scheduled task schedule calculation", () => {
     expect(next ? DateTime.formatIso(next) : null).toBe(expected);
   });
 
+  it("keeps the previous weekday's fixed time when the clock moves it past midnight", () => {
+    const from = DateTime.makeZonedUnsafe("2027-03-28T00:05:00-01:00", {
+      timeZone: "America/Nuuk",
+    });
+    const next = nextScheduledRunAt(
+      { type: "fixed_time", timeOfDay: "23:30", weekdays: [6] },
+      from,
+    );
+    expect(next && DateTime.formatIso(next)).toBe("2027-03-28T01:30:00.000Z");
+  });
+
   const halifax = (iso: string) => DateTime.makeZonedUnsafe(iso, { timeZone: "America/Halifax" });
   const workday = {
     type: "windowed_interval",

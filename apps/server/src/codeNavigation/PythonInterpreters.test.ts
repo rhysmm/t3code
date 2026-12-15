@@ -26,6 +26,7 @@ it.effect(
         yield* fs.writeFileString(file, "", { mode: 0o700 });
       }
       const pet = path.join(host, "pet");
+      // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- Models a project-specific PET response without relying on the host IDE.
       const processes = Layer.mock(ChildProcessSpawner.ChildProcessSpawner)({
         string: (command) =>
           Effect.sync(() => {
@@ -86,6 +87,7 @@ it.effect("discovers a local virtualenv on a host without PET and handles an emp
         PythonInterpreters.layer.pipe(
           Layer.provide(ServerConfig.layerTest(root, path.join(host, "t3"))),
           Layer.provide(
+            // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- Models an interpreter probe without relying on a host Python installation.
             Layer.mock(ChildProcessSpawner.ChildProcessSpawner)({
               string: (command) =>
                 Effect.succeed(

@@ -75,7 +75,8 @@ export function nextScheduledRunAt(
   const minutes = scheduledMinutes(schedule);
   const current = DateTime.toParts(from);
   // A spring-forward gap can remove every eligible time on the next selected weekday.
-  for (let offset = 0; offset <= 14; offset += 1) {
+  const firstOffset = schedule.type === "fixed_time" ? -1 : 0;
+  for (let offset = firstOffset; offset <= 14; offset += 1) {
     const day = DateTime.add(from, { days: offset });
     if (schedule.weekdays?.length && !schedule.weekdays.includes(DateTime.toParts(day).weekDay))
       continue;

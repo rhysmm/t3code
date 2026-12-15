@@ -12,6 +12,16 @@ describe("reading qualifiers out of a typed query", () => {
       text: "Fix the parser",
       filters: { labels: [["needs design"]], excludedLabels: ["wip"] },
     });
+    expect(
+      ['"fix bug"', '"" docs', 'label:ui "say \\"hi\\"" now', 'role="button"'].map((query) =>
+        parsePullRequestQuery(query),
+      ),
+    ).toEqual([
+      { text: "fix bug", filters: {} },
+      { text: "docs", filters: {} },
+      { text: 'say "hi" now', filters: { labels: [["ui"]] } },
+      { text: 'role="button"', filters: {} },
+    ]);
   });
 
   it("makes each label qualifier its own group, so the groups are an AND", () => {
@@ -141,6 +151,28 @@ describe("changing a menu filter after typing its qualifier", () => {
       query: "fix",
       filters: {},
     });
+    expect(
+      applyPullRequestFilterChange("author:alice author:bob fix", {}, { author: "me" }),
+    ).toEqual({ query: "fix", filters: { author: "me" } });
+    expect(
+      applyPullRequestFilterChange(
+        "author:alice author:bob fix",
+        { author: "me" },
+        { author: "me" },
+      ),
+    ).toEqual({ query: "fix", filters: { author: "me" } });
+  });
+
+  it("resets the typed author list and the stored team together", () => {
+    const menu = { authorTeam: { host: "github.com", organization: "acme", slug: "platform" } };
+    const query = "author:alice author:bob fix";
+    expect(pullRequestMenuFilters(parsePullRequestQuery(query).filters, menu)).toEqual({
+      authors: ["alice", "bob"],
+    });
+    expect(applyPullRequestFilterChange(query, menu, {}, true)).toEqual({
+      query: "fix",
+      filters: {},
+    });
   });
 
   it("keeps the typed query and the stored menu draft when another filter changes", () => {
@@ -223,6 +255,11 @@ describe("changing a menu filter after typing its qualifier", () => {
     expect(pullRequestMenuFilters(parsePullRequestQuery("author:OctoCat").filters, {}).author).toBe(
       "OctoCat",
     );
+    expect(
+      pullRequestMenuFilters(parsePullRequestQuery("author:alice author:bob").filters, {
+        author: "me",
+      }).author,
+    ).toBeUndefined();
   });
 });
 
@@ -239,5 +276,11 @@ describe("combining the menu filters with a typed query", () => {
       author: "alice",
     });
     expect(combinePullRequestFilters({ draft: "hide" }, {})).toEqual({ draft: "hide" });
+    expect(
+      combinePullRequestFilters(
+        { author: "me" },
+        parsePullRequestQuery("author:alice author:bob").filters,
+      ),
+    ).toStrictEqual({ authors: ["alice", "bob"] });
   });
 });

@@ -1,5 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The macOS installer runs outside the app's scoped child processes.
-// @effect-diagnostics processTransparent:off -- The installer waits for this exact desktop process to exit.
+// oxlint-disable effecttsgo/node-builtin-import -- The macOS installer runs outside the app's scoped child processes.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";

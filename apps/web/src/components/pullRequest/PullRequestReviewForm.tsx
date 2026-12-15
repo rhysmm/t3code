@@ -6,7 +6,11 @@ import { useEffect, useState, type ReactNode, type RefObject } from "react";
 
 import { m } from "~/i18n/messages";
 
-import { TextFieldSpeechControls, useTextFieldSpeech } from "~/speech/useTextFieldSpeech";
+import {
+  TextFieldDictationCover,
+  TextFieldSpeechControls,
+  useTextFieldSpeech,
+} from "~/speech/useTextFieldSpeech";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 
@@ -180,28 +184,30 @@ export function PullRequestReviewForm({
 
   return (
     <>
-      <PullRequestMarkdownTextarea
-        ref={textareaRef}
-        completionScope={completionScope}
-        rows={3}
-        readOnly={speech.freezesEditor}
-        value={body}
-        placeholder={placeholder}
-        aria-label={gt`Review summary`}
-        onValueChange={(next) => setSummary(reviewKey, next)}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing || event.keyCode === 229 || event.repeat) return;
-          if (
-            selectedVerdict !== undefined &&
-            isCommentSubmitShortcut(event, body, pending || speech.preparing, true)
-          ) {
-            event.preventDefault();
-            event.stopPropagation();
-            if (!hasCommentEdits)
-              speech.submitAfterDictation((text) => void submit(selectedVerdict, text));
-          }
-        }}
-      />
+      <TextFieldDictationCover speech={speech}>
+        <PullRequestMarkdownTextarea
+          ref={textareaRef}
+          completionScope={completionScope}
+          rows={3}
+          readOnly={speech.freezesEditor}
+          value={body}
+          placeholder={placeholder}
+          aria-label={gt`Review summary`}
+          onValueChange={(next) => setSummary(reviewKey, next)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229 || event.repeat) return;
+            if (
+              selectedVerdict !== undefined &&
+              isCommentSubmitShortcut(event, body, pending || speech.preparing, true)
+            ) {
+              event.preventDefault();
+              event.stopPropagation();
+              if (!hasCommentEdits)
+                speech.submitAfterDictation((text) => void submit(selectedVerdict, text));
+            }
+          }}
+        />
+      </TextFieldDictationCover>
       {hasCommentEdits ? (
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
           <p role="status" className="text-xs text-muted-foreground">

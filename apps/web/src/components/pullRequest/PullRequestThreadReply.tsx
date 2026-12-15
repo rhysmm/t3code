@@ -5,7 +5,11 @@ import { msg, T, useGT } from "gt-react";
 import { useRef } from "react";
 
 import { m } from "~/i18n/messages";
-import { SpeechTextField, TextFieldSpeechControls } from "~/speech/useTextFieldSpeech";
+import {
+  SpeechTextField,
+  TextFieldDictationCover,
+  TextFieldSpeechControls,
+} from "~/speech/useTextFieldSpeech";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useAtomCommand } from "~/state/use-atom-command";
 
@@ -16,6 +20,7 @@ import {
   PullRequestMarkdownTextarea,
   type PullRequestCompletionScope,
 } from "./PullRequestMarkdownTextarea";
+import { trimCommentBody } from "./pullRequestDetail.logic";
 import { pullRequestReviewKey, usePullRequestReviewStore } from "./pullRequestReviewStore";
 
 export function usePullRequestThreadReply(
@@ -90,7 +95,7 @@ export function PullRequestThreadReply({
   const cancelReply = () => usePullRequestReviewStore.getState().clearReply(replyKey);
 
   const send = async (text: string) => {
-    const trimmed = text.trim();
+    const trimmed = trimCommentBody(text);
     const store = usePullRequestReviewStore.getState();
     if (trimmed.length === 0 || pending || !store.beginReply(replyKey)) return;
     const submittedDraft = store.replies[replyKey] ?? "";
@@ -119,24 +124,26 @@ export function PullRequestThreadReply({
     >
       {(speech) => (
         <div className="mt-2">
-          <PullRequestMarkdownTextarea
-            ref={replyRef}
-            readOnly={speech.freezesEditor}
-            autoFocus={reply.length === 0}
-            size="sm"
-            completionScope={completionScope}
-            value={reply}
-            placeholder={gt({ context: "noun, placeholder" })`Reply`}
-            aria-label={gt`Reply to this conversation`}
-            onValueChange={setReply}
-            onKeyDown={submitKeys({
-              value: reply,
-              pending: replyDisabled,
-              allowEmpty: speech.blocksSubmission,
-              onSubmit: () => speech.submitAfterDictation((text) => void send(text)),
-              onCancel: () => (speech.state.phase === "idle" ? cancelReply() : speech.cancel()),
-            })}
-          />
+          <TextFieldDictationCover speech={speech}>
+            <PullRequestMarkdownTextarea
+              ref={replyRef}
+              readOnly={speech.freezesEditor}
+              autoFocus={reply.length === 0}
+              size="sm"
+              completionScope={completionScope}
+              value={reply}
+              placeholder={gt({ context: "noun, placeholder" })`Reply`}
+              aria-label={gt`Reply to this conversation`}
+              onValueChange={setReply}
+              onKeyDown={submitKeys({
+                value: reply,
+                pending: replyDisabled,
+                allowEmpty: speech.blocksSubmission,
+                onSubmit: () => speech.submitAfterDictation((text) => void send(text)),
+                onCancel: () => (speech.state.phase === "idle" ? cancelReply() : speech.cancel()),
+              })}
+            />
+          </TextFieldDictationCover>
           <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
             <TextFieldSpeechControls speech={speech} disabled={replyDisabled} />
             <Button size="xs" variant="ghost" onClick={cancelReply}>

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - These tests exercise native file identity and permissions.
+// oxlint-disable effecttsgo/node-builtin-import -- These tests exercise native file identity and permissions.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

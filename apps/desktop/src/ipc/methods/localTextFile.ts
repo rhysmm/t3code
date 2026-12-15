@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Conditional replacement uses native file identity and open flags.
+// oxlint-disable effecttsgo/node-builtin-import -- Conditional replacement uses native file identity and open flags.
 import * as NodeBuffer from "node:buffer";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";

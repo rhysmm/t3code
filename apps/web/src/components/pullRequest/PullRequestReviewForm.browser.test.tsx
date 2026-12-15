@@ -10,7 +10,9 @@ const mocks = vi.hoisted(() => ({
   submit: vi.fn().mockResolvedValue({ _tag: "Success" }),
   queue: vi.fn<(submit: (text: string) => void) => void>(),
 }));
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- Delivers the final transcript after a deterministic change to the pending review.
 vi.mock("~/speech/useTextFieldSpeech", () => ({
+  TextFieldDictationCover: ({ children }: { children: React.ReactNode }) => children,
   TextFieldSpeechControls: () => null,
   useTextFieldSpeech: () => ({
     blocksSubmission: true,
@@ -18,7 +20,9 @@ vi.mock("~/speech/useTextFieldSpeech", () => ({
     submitAfterDictation: mocks.queue,
   }),
 }));
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- Captures the exact review submission without a host connection.
 vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => mocks.submit }));
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- Supplies the review command to the isolated form.
 vi.mock(import("~/state/pullRequests"), async (original) => ({
   ...(await original()),
   pullRequestEnvironment: { submitReview: {} } as never,

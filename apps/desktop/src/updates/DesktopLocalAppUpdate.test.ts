@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The fixture writes a temporary checkout and app bundle.
+// oxlint-disable effecttsgo/node-builtin-import -- The fixture writes a temporary checkout and app bundle.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
